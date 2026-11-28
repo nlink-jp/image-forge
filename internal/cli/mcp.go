@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -44,7 +45,7 @@ func runMCP(args []string) error {
 	// so hand the transport a private handle to the real stdout and repoint fd 1
 	// at stderr — any library (or stray Go) write to stdout then lands on stderr,
 	// harmless, instead of corrupting the protocol.
-	mcpOut, err := redirectStdoutToStderr()
+	mcpOut, err := mcpClaim()
 	if err != nil {
 		return fmt.Errorf("mcp: isolate stdout: %w", err)
 	}
@@ -59,14 +60,14 @@ func runMCP(args []string) error {
 
 	// SIGINT/SIGTERM (and stdin EOF) shut the server down; canceling ctx aborts
 	// an in-flight render and stops the job worker.
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := notifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	re := NewResidentEngine()
 	defer re.Close()
 
 	srv := mcpserver.New("image-forge-mcp", mcpVersion,
-		transport.NewStdioTransport(os.Stdin, mcpOut), logger)
+		transport.NewStdioTransport(mcpStdin, mcpOut), logger)
 	srv.SetInstructions(tools.Instructions)
 	workDir, workspaces, reads := mcpGuards()
 	tools.Register(srv, &tools.Deps{
@@ -84,8 +85,17 @@ func runMCP(args []string) error {
 
 	logger.Info("image-forge mcp server ready",
 		"default_model", conf.DefaultModel, "engine", engine.Info())
+	// Serve returns nil for EOF and for a signal's cancellation.
 	return srv.Serve(ctx)
 }
+
+// notifyContext is signal.NotifyContext, mcpStdin the process's stdin and
+// mcpClaim the stdout isolation; tests stand in for them.
+var (
+	notifyContext           = signal.NotifyContext
+	mcpStdin      io.Reader = os.Stdin
+	mcpClaim                = redirectStdoutToStderr
+)
 
 // residentRenderer adapts the shared cli.ResidentEngine to the tools.Renderer
 // interface: it pre-checks that the requested model is installed (returning a
