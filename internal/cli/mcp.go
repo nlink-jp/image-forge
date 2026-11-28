@@ -65,19 +65,10 @@ func runMCP(args []string) error {
 	defer stop()
 
 	re := NewResidentEngine()
-	// The engine is freed only once no render can still be using it: when the
-	// drain below times out, a render may still be inside generate_image, so
-	// the engine is left to the process's exit rather than freed under it.
-	drained := true
-	defer func() {
-		if drained {
-			re.Close()
-		}
-	}()
 
 	// Jobs run under a ctx of their own beneath the server's. Once Serve
-	// returns they are cancelled and drained before the deferred re.Close
-	// frees the engine a running render is still using (drainJobs).
+	// returns they are cancelled and drained before the engine a running
+	// render is still using is freed (finishMCP).
 	jobCtx, cancelJobs := context.WithCancel(ctx)
 	jobs := job.NewManager(jobCtx)
 
@@ -101,9 +92,19 @@ func runMCP(args []string) error {
 	logger.Info("image-forge mcp server ready",
 		"default_model", conf.DefaultModel, "engine", engine.Info())
 	// Serve returns nil for EOF and for a signal's cancellation.
-	err = srv.Serve(ctx)
-	drained = drainJobs(cancelJobs, jobs, logger)
-	return err
+	return finishMCP(srv.Serve(ctx), cancelJobs, jobs, re.Close, logger)
+}
+
+// finishMCP ends the server once Serve has returned: it cancels and drains
+// the jobs, then frees the engine — but only once no render can still be
+// using it. When the drain times out, a render may still be inside
+// generate_image (model loading cannot be interrupted), so the engine is left
+// to the process's exit rather than freed under it.
+func finishMCP(serveErr error, cancelJobs context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, closeEngine func(), logger *slog.Logger) error {
+	if drainJobs(cancelJobs, jobs, logger) {
+		closeEngine()
+	}
+	return serveErr
 }
 
 // jobDrain bounds how long the server waits, on its way out, for a cancelled

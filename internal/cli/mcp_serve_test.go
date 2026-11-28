@@ -141,3 +141,23 @@ func TestADrainThatTimesOutReportsIt(t *testing.T) {
 		t.Error("a drain whose job did not unwind reported it did")
 	}
 }
+
+// The engine is freed after the jobs drained, and not at all when the drain
+// timed out: a render still inside it would use freed memory.
+func TestFinishMCPFreesTheEngineOnlyAfterADrain(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, unwinds := range []bool{true, false} {
+		f := &fakeJobs{unwinds: unwinds}
+		closed, closedAfterWait := false, false
+		closeEngine := func() { closed = true; closedAfterWait = f.waitedAfterCancel }
+		if err := finishMCP(nil, func() { f.cancelled = true }, f, closeEngine, logger); err != nil {
+			t.Fatal(err)
+		}
+		if unwinds && (!closed || !closedAfterWait) {
+			t.Errorf("drained: closed %v, after the wait %v; want closed after the drain", closed, closedAfterWait)
+		}
+		if !unwinds && closed {
+			t.Error("the drain timed out and the engine was freed anyway")
+		}
+	}
+}
