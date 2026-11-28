@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/nlink-jp/pathguard"
 
@@ -66,6 +67,12 @@ func runMCP(args []string) error {
 	re := NewResidentEngine()
 	defer re.Close()
 
+	// Jobs run under a ctx of their own beneath the server's. Once Serve
+	// returns they are cancelled and drained before the deferred re.Close
+	// frees the engine a running render is still using (drainJobs).
+	jobCtx, cancelJobs := context.WithCancel(ctx)
+	jobs := job.NewManager(jobCtx)
+
 	srv := mcpserver.New("image-forge-mcp", mcpVersion,
 		transport.NewStdioTransport(mcpStdin, mcpOut), logger)
 	srv.SetInstructions(tools.Instructions)
@@ -79,14 +86,31 @@ func runMCP(args []string) error {
 		ListModels:   func(scope string) (any, error) { return ListModels(scope) },
 		// Wire the server's SIGINT/SIGTERM-cancellable ctx so shutdown stops the
 		// worker and drops queued jobs (rather than the Background() default).
-		Jobs:   job.NewManager(ctx),
+		Jobs:   jobs,
 		Logger: logger,
 	})
 
 	logger.Info("image-forge mcp server ready",
 		"default_model", conf.DefaultModel, "engine", engine.Info())
 	// Serve returns nil for EOF and for a signal's cancellation.
-	return srv.Serve(ctx)
+	err = srv.Serve(ctx)
+	drainJobs(cancelJobs, jobs, logger)
+	return err
+}
+
+// jobDrain bounds how long the server waits, on its way out, for a cancelled
+// job to finish its own cleanup.
+const jobDrain = 30 * time.Second
+
+// drainJobs cancels the jobs and waits for the one running to unwind, so it
+// finishes its cleanup before the process exits or what it uses is freed. A
+// client that closed stdin can no longer collect a job's result, so EOF
+// cancels them as a signal does.
+func drainJobs(cancel context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, logger *slog.Logger) {
+	cancel()
+	if !jobs.Wait(jobDrain) {
+		logger.Warn("a cancelled job did not finish within the drain bound", "bound", jobDrain)
+	}
 }
 
 // notifyContext is signal.NotifyContext, mcpStdin the process's stdin and
