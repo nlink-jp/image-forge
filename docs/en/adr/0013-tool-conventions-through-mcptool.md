@@ -55,7 +55,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
 - `missing_argument` for a required argument left out carries `details.argument`; an empty value is `invalid_arguments` (3 above).
 - With several problems in one call, the first one reported may change (unknown → missing → type).
 - `list_models`' unknown `scope` is `invalid_arguments`, and its failures unrelated to the arguments `internal_error` (3 above).
-- A failed job's state is `failed`, one cancelled as the server stops `cancelled`, and `check_job`'s description names these states; beyond 128 live jobs `transcribe` is refused as `too_many_jobs` (4 above).
+- A failed job's state is `failed`, one cancelled as the server stops `cancelled`, and `check_job`'s description names these states; with 128 live jobs the next `generate` or `upscale` is refused as `too_many_jobs` (4 above).
 
 These changes share one commit: each follows from swapping the shell for mcptool, and none can be had without the others.
 
