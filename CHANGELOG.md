@@ -48,6 +48,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
   so a release cannot be built past one. It scans the release build — the
   packages `make test` covers, under the `cgo_sdcpp` tag.
 
+### Fixed
+
+- The end of input while a render ran freed the engine that render was still
+  using. `image-forge mcp` now cancels its jobs on its way out and waits for
+  the render to stop before it closes the engine.
+- A signal was ignored while the server waited for input.
+
 ## [0.31.0] - 2026-11-13
 
 ### Added

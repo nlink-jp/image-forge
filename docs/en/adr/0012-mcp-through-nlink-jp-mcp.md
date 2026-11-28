@@ -30,10 +30,10 @@ repository:
 2. **Transport (policy §2)**: `transport.NewStdioTransport(in, out)` stays as the holder of the two streams (`In`,
    `Out`); its 1 MiB `bufio.Scanner` and read/write code go. The claim on stdout (fd 1 pointed at stderr, the protocol
    on a private duplicate) is untouched. `internal/mcp/jsonrpc` goes.
-3. **Options (policy §4)**: `Workers` 1 (calls were served one at a time), `QueueDepth` 256. Without a logger of its
+3. **Options (policy §2)**: `Workers` 1 (calls were served one at a time), `QueueDepth` 256. Without a logger of its
    own, `New` logs Warn and above to stderr (it discarded them).
 4. **Signals (policy §2)**: SIGINT and SIGTERM were caught by `signal.NotifyContext`, but the old loop looked at the ctx only between lines, so a signal while it waited for input was ignored until stdin closed — and the resident engine was released only then. They now cancel the server's ctx, and with it the job manager's, even mid-read; `Serve` returns within the module's shutdown grace (5 s), and the engine is closed.
-5. **Behaviour that changes (policy §3)**:
+5. **Behaviour that changes (policy §4)**:
    - An unknown tool is -32602 instead of -32601; `ping` gets `{}` instead of -32601.
    - `tools/*` before initialize is -32602, and so are `arguments` that is not an object.
    - A request with `"id":null` gets -32600 (it was silent, as a notification).
@@ -47,6 +47,17 @@ repository:
    not stop it; the synchronous tools only read. A signal cancels the jobs.
 7. **Dependency**: `github.com/nlink-jp/mcp` is added.
 8. **Version**: minor (v0.32.0).
+
+## Defects found (fixed in their own fix commit)
+
+- **The end of input freed the engine a running render was using.** At EOF `Serve` returned while a job was still
+  inside `generate_image`, and the deferred `re.Close()` freed the `sd_ctx` that render was driving — a use-after-free
+  on native memory, which could also leave a `.tmp.png` behind. Once the module made a signal end `Serve` at once, a
+  signal reached the same free. Now the server cancels its jobs once `Serve` returns, for a signal or for EOF (a
+  client that closed stdin can no longer collect a result), and waits up to 30 s for the running render to stop
+  before the engine is closed (`drainJobs`, `Manager.Wait`; fixed in its own commit, with tests).
+- **A signal was ignored while the server waited for input.** It was caught by `signal.NotifyContext` but looked at
+  only between lines, so it took effect when stdin closed. The module's `Serve` returns on it at once (item 4).
 
 ## Consequences
 
