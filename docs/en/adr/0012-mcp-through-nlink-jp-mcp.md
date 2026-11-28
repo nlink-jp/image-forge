@@ -62,8 +62,10 @@ repository:
   queue and the cancelled ctx, so it could take a queued job after the cancellation and start it. A job taken then is
   no longer started, with a test run 50 times.
 - **A drain that timed out still freed the engine.** If the render does not stop within the 30 s drain (model
-  loading cannot be interrupted), the engine is now left to the process's exit rather than freed under it. A
+  loading cannot be interrupted), the engine is now left to the process's exit rather than freed under it (`finishMCP`, with a test of both outcomes). A
   render cancelled while it ran places no image and removes its temporary file.
+- **A job the server cancelled was recorded as a failure reading "context canceled".** It is now recorded as "the
+  job was cancelled: the server shut down while it ran".
 
 ## Consequences
 
