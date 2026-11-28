@@ -25,6 +25,9 @@ type fakeRenderer struct {
 	failWith error
 	seed     int64
 	lastReq  RenderRequest
+	// afterRender, when set, runs once the image is written: a test
+	// cancels the jobs there, as a server shutting down mid-render does.
+	afterRender func()
 }
 
 func (f *fakeRenderer) Render(ctx context.Context, req RenderRequest, report func(float64, string)) (int64, error) {
@@ -37,6 +40,9 @@ func (f *fakeRenderer) Render(ctx context.Context, req RenderRequest, report fun
 	}
 	if err := os.WriteFile(req.Output, []byte("PNGDATA"), 0o644); err != nil {
 		return 0, err
+	}
+	if f.afterRender != nil {
+		f.afterRender()
 	}
 	seed := f.seed
 	if req.Seed != nil && *req.Seed >= 0 {
@@ -69,6 +75,10 @@ type harness struct {
 	def  *workspace.Manager
 	rend *fakeRenderer
 	ups  *fakeUpscaler
+	// jobs and cancelJobs are the job manager and its ctx's cancel, as the
+	// server holds them.
+	jobs       *job.Manager
+	cancelJobs context.CancelFunc
 }
 
 func newHarness(t *testing.T, rend *fakeRenderer) *harness {
@@ -81,6 +91,9 @@ func newHarness(t *testing.T, rend *fakeRenderer) *harness {
 	def := workspace.NewManager(resolver.CheckBeneath)
 	srv := mcpserver.New("image-forge-mcp", "test",
 		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
+	jobCtx, cancelJobs := context.WithCancel(context.Background())
+	t.Cleanup(cancelJobs)
+	jobs := job.NewManager(jobCtx)
 	Register(srv, &Deps{
 		DefaultModel: "",
 		WS:           def,
@@ -90,9 +103,9 @@ func newHarness(t *testing.T, rend *fakeRenderer) *harness {
 		ListModels: func(scope string) (any, error) {
 			return map[string]any{"scope": scope}, nil
 		},
-		Jobs: job.NewManager(context.Background()),
+		Jobs: jobs,
 	})
-	return &harness{t: t, srv: srv, def: def, rend: rend, ups: ups}
+	return &harness{t: t, srv: srv, def: def, rend: rend, ups: ups, jobs: jobs, cancelJobs: cancelJobs}
 }
 
 func (h *harness) call(name string, args map[string]any) (any, error) {
@@ -134,6 +147,27 @@ func (h *harness) pollDone(jobID string) job.Status {
 	}
 	h.t.Fatalf("job %s did not finish", jobID)
 	return job.Status{}
+}
+
+// A render the server cancelled on its way out places no image and leaves no
+// temporary file: no client is waiting for it (server-migration §5).
+func TestACancelledRenderPlacesNothing(t *testing.T) {
+	rend := &fakeRenderer{seed: 9}
+	h := newHarness(t, rend)
+	rend.afterRender = h.cancelJobs
+	root := seedWorkspace(t, "proj")
+	if _, err := h.call("generate", map[string]any{
+		"workspace_id": "proj", "work_dir": root, "prompt": "a cat", "model": "sdxl",
+	}); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if !h.jobs.Wait(5 * time.Second) {
+		t.Fatal("the cancelled job did not end")
+	}
+	left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*"))
+	if len(left) != 0 {
+		t.Errorf("a cancelled render left %v", left)
+	}
 }
 
 func TestGenerateThenCheckJob(t *testing.T) {

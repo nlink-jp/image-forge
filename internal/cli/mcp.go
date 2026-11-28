@@ -65,7 +65,15 @@ func runMCP(args []string) error {
 	defer stop()
 
 	re := NewResidentEngine()
-	defer re.Close()
+	// The engine is freed only once no render can still be using it: when the
+	// drain below times out, a render may still be inside generate_image, so
+	// the engine is left to the process's exit rather than freed under it.
+	drained := true
+	defer func() {
+		if drained {
+			re.Close()
+		}
+	}()
 
 	// Jobs run under a ctx of their own beneath the server's. Once Serve
 	// returns they are cancelled and drained before the deferred re.Close
@@ -94,7 +102,7 @@ func runMCP(args []string) error {
 		"default_model", conf.DefaultModel, "engine", engine.Info())
 	// Serve returns nil for EOF and for a signal's cancellation.
 	err = srv.Serve(ctx)
-	drainJobs(cancelJobs, jobs, logger)
+	drained = drainJobs(cancelJobs, jobs, logger)
 	return err
 }
 
@@ -103,14 +111,17 @@ func runMCP(args []string) error {
 const jobDrain = 30 * time.Second
 
 // drainJobs cancels the jobs and waits for the one running to unwind, so it
-// finishes its cleanup before the process exits or what it uses is freed. A
+// finishes its cleanup before the process exits or what it uses is freed. It
+// reports whether the job did; when not, the engine must not be freed. A
 // client that closed stdin can no longer collect a job's result, so EOF
 // cancels them as a signal does.
-func drainJobs(cancel context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, logger *slog.Logger) {
+func drainJobs(cancel context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, logger *slog.Logger) bool {
 	cancel()
 	if !jobs.Wait(jobDrain) {
-		logger.Warn("a cancelled job did not finish within the drain bound", "bound", jobDrain)
+		logger.Warn("a cancelled job did not finish within the drain bound; the engine is left to the process's exit", "bound", jobDrain)
+		return false
 	}
+	return true
 }
 
 // notifyContext is signal.NotifyContext, mcpStdin the process's stdin and

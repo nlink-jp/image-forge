@@ -116,17 +116,28 @@ func TestMCPOpensWithTheModuleClient(t *testing.T) {
 type fakeJobs struct {
 	cancelled         bool
 	waitedAfterCancel bool
+	unwinds           bool // what Wait reports
 }
 
-func (f *fakeJobs) Wait(time.Duration) bool { f.waitedAfterCancel = f.cancelled; return true }
+func (f *fakeJobs) Wait(time.Duration) bool { f.waitedAfterCancel = f.cancelled; return f.unwinds }
 
 // On its way out the server cancels the jobs and then waits for them, so a
 // cancelled job's cleanup runs before the process exits or what it uses is
 // freed.
 func TestDrainJobsCancelsThenWaits(t *testing.T) {
-	f := &fakeJobs{}
-	drainJobs(func() { f.cancelled = true }, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	f := &fakeJobs{unwinds: true}
+	if !drainJobs(func() { f.cancelled = true }, f, slog.New(slog.NewTextHandler(io.Discard, nil))) {
+		t.Error("a drain whose job unwound reported otherwise")
+	}
 	if !f.cancelled || !f.waitedAfterCancel {
 		t.Errorf("cancelled %v, waited after the cancellation %v", f.cancelled, f.waitedAfterCancel)
+	}
+}
+
+// A drain that times out says so, and runMCP then leaves the engine to the
+// process's exit instead of freeing it under a render still inside it.
+func TestADrainThatTimesOutReportsIt(t *testing.T) {
+	if drainJobs(func() {}, &fakeJobs{unwinds: false}, slog.New(slog.NewTextHandler(io.Discard, nil))) {
+		t.Error("a drain whose job did not unwind reported it did")
 	}
 }

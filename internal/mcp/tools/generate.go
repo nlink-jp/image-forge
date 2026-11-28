@@ -236,6 +236,13 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 			if rerr != nil {
 				return nil, mapRenderErr(rerr)
 			}
+			// A job cancelled while it rendered places no image, and its
+			// temporary file goes: no client is waiting for it
+			// (server-migration §5).
+			if err := ctx.Err(); err != nil {
+				_ = ws.RemoveAll(tmpRel)
+				return nil, err
+			}
 			finalRel := filepath.Join(workspace.DirOutput, sprintfSeed(outputName, seed))
 			data, err := ws.ReadFile(tmpRel)
 			if err != nil {
