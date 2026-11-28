@@ -49,8 +49,8 @@ main.go                     entry; injects version; delegates to internal/cli
 internal/cli/               dispatch (cli.go); gen (gen.go); models (models.go); serve (serve.go);
                             upscale (upscale.go); mcp server bootstrap (mcp.go); shared resident
                             engine (render.go); model-resolution + profile/hires merge (resolve.go)
-internal/mcp/               `image-forge mcp` MCP stdio server (ADR-0003): jsonrpc, transport,
-                            mcpserver (initialize/tools list+call), toolerr ({code,message,details}),
+internal/mcp/               `image-forge mcp` MCP stdio server (ADR-0003): transport (holds stdin/stdout),
+                            mcpserver (thin layer over nlink-jp/mcp, both MCP eras; ADR-0012), toolerr ({code,message,details}),
                             job (async FIFO worker), workspace (os.Root containment), tools
                             (get_usage/generate/check_job/list_models/upscale)
 internal/profile/           model profiles, per-arch defaults, arch Detect (the gotcha-hiding core)
@@ -73,6 +73,14 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
 
 ## Gotchas
 
+- **The MCP protocol is nlink-jp/mcp's** (ADR-0012, organization ADR-030
+  §6). Nothing outside the module handles `initialize` or `server/discover`;
+  tests open the server with the module's `client` and run its three probe
+  clients. An unknown tool is -32602 and a panic in a call -32603 — the
+  module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
+  the job manager's, even while it waits for input (the old loop looked at
+  its ctx only between lines, so a signal while it waited for input was
+  ignored until stdin closed, the resident engine with it).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
   `internal/mcp/workdir` only takes `_meta` from the context and carries
   pathguard's errors onto `toolerr` (ADR-0010). Do not add a location list or a
@@ -136,9 +144,10 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   installed whenever not rendering (`ifg_silence_progress`, called before
   `new_sd_ctx` and restored after each render) so sd.cpp never printf's; (2)
   `runMCP` also dups the real stdout for the transport and repoints fd 1 at stderr
-  (`redirectStdoutToStderr` in `mcp.go`) as defense-in-depth. Verify with the dummy
-  stdio client (initialize→generate→check_job→PNG); a blank/garbage line on the
-  response stream means something reached stdout anyway.
+  (`redirectStdoutToStderr` in `mcp.go`) as defense-in-depth. Verify with a stdio
+  client (open→generate→check_job→PNG; the probe clients of nlink-jp/mcp's
+  `mcpprobe` open it in either era); a blank/garbage line on the response
+  stream means something reached stdout anyway.
 - **sd.cpp drops all logs unless a log callback is registered.** That includes
   ggml's errors (e.g. "kernel not found"), so a backend abort shows only a
   backtrace. `installLog` in `engine_sdcpp.go` registers one at every entry

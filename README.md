@@ -333,6 +333,14 @@ Errors are structured `{code, message, details}`. To register it with a client,
 point the client at the `image-forge` binary with the `mcp` argument. See
 ADR-0003 for the design.
 
+The server speaks both eras of the MCP protocol: the 2026-07-28 revision
+(clients that probe with `server/discover`) and the earlier `initialize`
+handshake (2025-11-25, 2025-06-18, 2024-11-05), through the organization's
+module [nlink-jp/mcp](https://github.com/nlink-jp/mcp). SIGINT and SIGTERM
+stop it cleanly, cancelling the jobs in flight. Requests piped in are all
+answered before the server exits at end of input.
+([ADR-0012](docs/en/adr/0012-mcp-through-nlink-jp-mcp.md))
+
 ## Models & content rating
 
 The curated catalog tags each entry with `content_rating`

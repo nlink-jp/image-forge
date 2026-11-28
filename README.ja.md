@@ -305,6 +305,13 @@ voice-/video-studio の MCP サーバー同様 **file-mediated**（ツールは�
 エラーは構造化 `{code, message, details}`。クライアントには `image-forge` バイナリを
 `mcp` 引数付きで登録する。設計は ADR-0003 を参照。
 
+MCP の新旧両方の時代を話します。2026-07-28 版（`server/discover` で探る
+クライアント）と、それより前の `initialize` の握手（2025-11-25・2025-06-18・
+2024-11-05）を、組織の共通モジュール [nlink-jp/mcp](https://github.com/nlink-jp/mcp)
+で話します。SIGINT・SIGTERM で、動いているジョブを取り消してきれいに止まります。
+パイプで流し込んだ要求には、入力の終わりで終了する前にすべて答えます。
+（[ADR-0012](docs/ja/adr/0012-mcp-through-nlink-jp-mcp.ja.md)）
+
 ## モデルとコンテンツ格付け
 
 カタログは各エントリに `content_rating`（`safe` / `questionable` / `explicit`）と
