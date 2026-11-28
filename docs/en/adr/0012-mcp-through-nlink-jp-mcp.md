@@ -58,6 +58,12 @@ repository:
   before the engine is closed (`drainJobs`, `Manager.Wait`; fixed in its own commit, with tests).
 - **A signal was ignored while the server waited for input.** It was caught by `signal.NotifyContext` but looked at
   only between lines, so it took effect when stdin closed. The module's `Serve` returns on it at once (item 4).
+- **A job still queued could start after the cancellation.** The worker's `select` picks at random between a ready
+  queue and the cancelled ctx, so it could take a queued job after the cancellation and start it. A job taken then is
+  no longer started, with a test run 50 times.
+- **A drain that timed out still freed the engine.** If the render does not stop within the 30 s drain (model
+  loading cannot be interrupted), the engine is now left to the process's exit rather than freed under it. A
+  render cancelled while it ran places no image and removes its temporary file.
 
 ## Consequences
 

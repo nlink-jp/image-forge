@@ -54,6 +54,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   using. `image-forge mcp` now cancels its jobs on its way out and waits for
   the render to stop before it closes the engine.
 - A signal was ignored while the server waited for input.
+- A job taken from the queue after the server's cancellation could still
+  start; a render cancelled while it ran still placed its image; and a drain
+  that timed out freed the engine anyway. None of these happens now.
 
 ## [0.31.0] - 2026-11-13
 
