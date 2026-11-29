@@ -12,8 +12,8 @@
 // the agent-prepared-root convention come from.
 //
 // Workspaces exist only under the caller's work directory, which arrives per
-// call and is validated by internal/mcp/workdir (org ADR-021; project
-// ADR-0009). There is no server-owned default root: a directory the caller
+// call and is validated by mcptool/workdir over pathguard (org ADR-021;
+// project ADR-0009, ADR-0013). There is no server-owned default root: a directory the caller
 // cannot read back turns a successful call into a path to nothing. Because the
 // work directory is agent-writable, every server I/O inside a workspace goes
 // through os.Root so symlinks planted in the workspace cannot make the server

@@ -94,7 +94,7 @@ func statusOf(s job.Snapshot[Progress]) Status {
 	return st
 }
 
-// submitError says why the job manager refused a transcription.
+// submitError says why the job manager refused a generate or an upscale.
 func submitError(err error) error {
 	switch {
 	case errors.Is(err, job.ErrTooMany):
