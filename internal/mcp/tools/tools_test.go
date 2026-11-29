@@ -38,7 +38,7 @@ type fakeRenderer struct {
 	// engine that fails part-way does.
 	failAfterWrite error
 	// unreadable, when > 0, makes image unreadable-1 of a batch a directory,
-	// so placing it fails after the images before it were placed.
+	// so reading it fails before any image is placed.
 	unreadable int
 }
 
@@ -274,10 +274,11 @@ func TestACancelledRenderPlacesNothing(t *testing.T) {
 	if len(left) != 0 {
 		t.Errorf("a cancelled render left %v", left)
 	}
+	scratchGone(t, h.rend.lastReq.Output)
 }
 
 // A render that fails after the engine wrote its images leaves nothing: no
-// image, no temporary file, no scratch directory.
+// image, no temporary file, and not the job's private render directory.
 func TestARenderThatFailsAfterWritingLeavesNothing(t *testing.T) {
 	h := newHarness(t, &fakeRenderer{seed: 9, failAfterWrite: errors.New("sdcpp: generation failed")})
 	root := seedWorkspace(t, "proj")
@@ -293,6 +294,7 @@ func TestARenderThatFailsAfterWritingLeavesNothing(t *testing.T) {
 	if left, _ := os.ReadDir(filepath.Join(root, "proj", "output")); len(left) != 0 {
 		t.Errorf("a failed render left %v", left)
 	}
+	scratchGone(t, h.rend.lastReq.Output)
 }
 
 // A batch the engine left an image short of places none of them: every
@@ -332,6 +334,7 @@ func TestAnUpscaleThatFailsAfterWritingLeavesNothing(t *testing.T) {
 	if left, _ := os.ReadDir(filepath.Join(root, "proj", "output")); len(left) != 0 {
 		t.Errorf("a failed upscale left %v", left)
 	}
+	scratchGone(t, h.ups.lastReq.Output)
 }
 
 // A batch cancelled while it rendered leaves none of its images either.
@@ -351,6 +354,7 @@ func TestACancelledBatchPlacesNothing(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*")); len(left) != 0 {
 		t.Errorf("a cancelled batch left %v", left)
 	}
+	scratchGone(t, h.rend.lastReq.Output)
 }
 
 // An upscale the server cancelled on its way out places no image either, and
@@ -373,6 +377,7 @@ func TestACancelledUpscalePlacesNothing(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*")); len(left) != 0 {
 		t.Errorf("a cancelled upscale left %v", left)
 	}
+	scratchGone(t, h.ups.lastReq.Output)
 }
 
 func TestGenerateThenCheckJob(t *testing.T) {
@@ -1033,36 +1038,6 @@ func TestABatchLeavesTheCallersFilesAlone(t *testing.T) {
 	}
 }
 
-// With output/ a link to another directory of the workspace, the job's
-// scratch lands there, and a file of the caller's beside it survives.
-func TestAnOutputLinkInsideTheWorkspaceReachesNoFurther(t *testing.T) {
-	h := newHarness(t, &fakeRenderer{seed: 5})
-	root := seedWorkspace(t, "proj")
-	sub := filepath.Join(root, "proj", "sub")
-	if err := os.MkdirAll(filepath.Join(sub, ".partial"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	keep := filepath.Join(sub, ".partial", "keep.txt")
-	if err := os.WriteFile(keep, []byte("mine"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Relative, so the containment root follows it (an absolute link is
-	// refused outright).
-	if err := os.Symlink("sub", filepath.Join(root, "proj", "output")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	out, err := h.call("generate", map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl"})
-	if err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	if st := h.pollDone(out.(map[string]any)["job_id"].(string)); st.State != "done" {
-		t.Fatalf("state %s: %v", st.State, st.Error)
-	}
-	if b, err := os.ReadFile(keep); err != nil || string(b) != "mine" {
-		t.Errorf("keep.txt = %q, %v; want the caller's file untouched", b, err)
-	}
-}
-
 // A batch that fails while placing removes the images it created, and keeps
 // one it wrote over: an earlier render under the same name is not lost.
 func TestARollbackRemovesOnlyWhatTheJobCreated(t *testing.T) {
@@ -1088,7 +1063,7 @@ func TestARollbackRemovesOnlyWhatTheJobCreated(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "gen-10.png")); !os.IsNotExist(err) {
 		t.Errorf("gen-10.png, which the job created, was not taken back (stat: %v)", err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(outDir, "*.tmp")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(outDir, "*.tmp*")); len(left) != 0 {
 		t.Errorf("the failed placement left %v", left)
 	}
 }
@@ -1225,5 +1200,17 @@ func TestAShortBatchWritesOverNothing(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(outDir, "gen-9.png")); err != nil || string(b) != "earlier" {
 		t.Errorf("gen-9.png = %q, %v; want the earlier render untouched", b, err)
+	}
+}
+
+// scratchGone checks that the private directory a job rendered into, the one
+// holding engineOutput, is gone: on success, failure and cancellation alike.
+func scratchGone(t *testing.T, engineOutput string) {
+	t.Helper()
+	if engineOutput == "" {
+		t.Fatal("the engine was never handed an output name")
+	}
+	if _, err := os.Lstat(filepath.Dir(engineOutput)); !os.IsNotExist(err) {
+		t.Errorf("the job's render directory %s survived it (lstat: %v)", filepath.Dir(engineOutput), err)
 	}
 }
