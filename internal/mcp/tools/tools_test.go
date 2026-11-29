@@ -74,6 +74,9 @@ func (f *fakeRenderer) Render(ctx context.Context, req RenderRequest, report fun
 type fakeUpscaler struct {
 	failWith error
 	lastReq  UpscaleRequest
+	// afterUpscale, like fakeRenderer.afterRender, runs once the file is
+	// written.
+	afterUpscale func()
 }
 
 func (f *fakeUpscaler) Upscale(ctx context.Context, req UpscaleRequest, report func(float64, string)) error {
@@ -84,7 +87,13 @@ func (f *fakeUpscaler) Upscale(ctx context.Context, req UpscaleRequest, report f
 	if f.failWith != nil {
 		return f.failWith
 	}
-	return os.WriteFile(req.Output, []byte("PNGDATA"), 0o644)
+	if err := os.WriteFile(req.Output, []byte("PNGDATA"), 0o644); err != nil {
+		return err
+	}
+	if f.afterUpscale != nil {
+		f.afterUpscale()
+	}
+	return nil
 }
 
 type harness struct {
@@ -246,6 +255,47 @@ func TestACancelledRenderPlacesNothing(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*"))
 	if len(left) != 0 {
 		t.Errorf("a cancelled render left %v", left)
+	}
+}
+
+// A batch cancelled while it rendered leaves none of its images either.
+func TestACancelledBatchPlacesNothing(t *testing.T) {
+	rend := &fakeRenderer{seed: 9}
+	h := newHarness(t, rend)
+	rend.afterRender = h.jobs.Stop
+	root := seedWorkspace(t, "proj")
+	if _, err := h.call("generate", map[string]any{
+		"workspace_id": "proj", "work_dir": root, "prompt": "a cat", "model": "sdxl", "batch": 3,
+	}); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if !h.jobs.Wait(5 * time.Second) {
+		t.Fatal("the cancelled job did not end")
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*")); len(left) != 0 {
+		t.Errorf("a cancelled batch left %v", left)
+	}
+}
+
+// An upscale the server cancelled on its way out places no image either, and
+// leaves no temporary file.
+func TestACancelledUpscalePlacesNothing(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ups.afterUpscale = h.jobs.Stop
+	root := seedWorkspace(t, "proj")
+	if err := os.WriteFile(filepath.Join(root, "proj", "in.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call("upscale", map[string]any{
+		"workspace_id": "proj", "work_dir": root, "input": "in.png", "model": "realesrgan-x4plus",
+	}); err != nil {
+		t.Fatalf("upscale: %v", err)
+	}
+	if !h.jobs.Wait(5 * time.Second) {
+		t.Fatal("the cancelled job did not end")
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*")); len(left) != 0 {
+		t.Errorf("a cancelled upscale left %v", left)
 	}
 }
 

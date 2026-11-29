@@ -113,8 +113,15 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 			}, func(f float64, msg string) {
 				report(Progress{Fraction: f, Message: msg})
 			})
+			// The temporary file goes whatever happens next.
+			defer func() { _ = ws.RemoveAll(tmpRel) }()
 			if uerr != nil {
 				return nil, mapRenderErr(uerr)
+			}
+			// A job cancelled while it ran places no image: no client is
+			// waiting for it (server-migration §5), as with generate.
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 			data, err := ws.ReadFile(tmpRel)
 			if err != nil {
@@ -123,7 +130,6 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 			if err := ws.WriteFileAtomic(finalRel, data); err != nil {
 				return nil, err
 			}
-			_ = ws.RemoveAll(tmpRel)
 			return UpscaleResult{
 				WorkspaceID: wsID,
 				Model:       model,
