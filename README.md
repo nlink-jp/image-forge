@@ -86,7 +86,7 @@ fp16-fix VAE.
 Progress is emitted as a JSON-line stream on stderr (`load` / `progress` / `done` /
 `error`), one event per line; the output path is printed to stdout. A
 `progress` event's fraction only rises across the whole run — every image of a
-batch and the hires.fix pass included — and its message names the phase
+`--batch` or `--count` and the hires.fix pass included — and its message names the phase
 (`image 2/3: step 5/20`, `hires step 3/10`, `decoding the image`; `tile 3/16`
 for `upscale`).
 

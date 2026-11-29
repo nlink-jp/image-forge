@@ -69,6 +69,7 @@ func TestHiresPassesAreNamedAndCounted(t *testing.T) {
 		// decode is not the last one, and the fraction holds.
 		{"vae_decode", "", 2, 0, 0, "decoding the image", 0.5 * sampledShare},
 		{"upscaling", "hires", 2, 0, 0, "upscaling for hires.fix", 0.5 * sampledShare},
+		{"vae_encode", "", 2, 0, 0, "encoding the upscaled image", 0.5 * sampledShare},
 		{"sampling", "", 3, 5, 10, "image 1/2: hires step 5/10", 0.625 * sampledShare},
 		{"sampling", "", 4, 10, 10, "image 2/2: hires step 10/10", sampledShare},
 	})

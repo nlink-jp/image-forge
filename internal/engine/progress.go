@@ -52,7 +52,12 @@ func (g *generationProgress) event(stage, detail string, pass int, completed, to
 			msg = "encoding the input image"
 		}
 	case "vae_encode":
+		// Before any pass it is the init image; after one, hires.fix
+		// encoding the image it upscaled.
 		msg = "encoding the input image"
+		if pass > 0 {
+			msg = "encoding the upscaled image"
+		}
 	case "vae_decode":
 		msg = "decoding the image"
 		// hires.fix with a model or lanczos upscaler decodes between the

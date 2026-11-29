@@ -68,8 +68,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   part-way through placing removes the images it created (one it wrote over,
   the same seed rendered before, keeps the new render); they used to stay,
   unreported.
-- **Progress only rises and names the phase**, for `gen`, `serve` and the MCP
-  `check_job`. sd.cpp's progress callback counted the tiles of the image
+- **Progress only rises and names the phase**, for `gen` (`--count` too),
+  `serve` and the MCP `check_job`. sd.cpp's progress callback counted the tiles of the image
   decode as steps, so after sampling the fraction fell back toward 0 and
   read like `step 140/140` for an 8-step render; a batch restarted from 0 for
   every image. Progress now comes from sd.cpp's generation events: one

@@ -247,7 +247,7 @@ func runGen(args []string) error {
 			close(events)
 		}()
 		for ev := range events {
-			_ = enc.Encode(ev)
+			_ = enc.Encode(countEvent(ev, i, n))
 			if ev.Kind == "done" {
 				fmt.Fprintf(os.Stdout, "%s\tseed=%d\n", ev.Output, ev.Seed)
 			}
@@ -281,4 +281,22 @@ func parseLoras(vals []string) ([]engine.LoRA, error) {
 		out = append(out, engine.LoRA{Path: path, Weight: w})
 	}
 	return out, nil
+}
+
+// countEvent places event ev of image i (0-based) of a --count n run on one
+// fraction across the run: each Render reports 0..1 for its own image, so
+// without it the fraction fell back to 0 for every image. A progress message
+// is prefixed with the image it belongs to. n of 1 leaves ev as it is.
+func countEvent(ev engine.Event, i, n int) engine.Event {
+	if n <= 1 {
+		return ev
+	}
+	switch ev.Kind {
+	case "progress", "done":
+		ev.Progress = (float64(i) + ev.Progress) / float64(n)
+		if ev.Kind == "progress" && ev.Message != "" {
+			ev.Message = fmt.Sprintf("image %d/%d: %s", i+1, n, ev.Message)
+		}
+	}
+	return ev
 }
