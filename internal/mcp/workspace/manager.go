@@ -35,12 +35,6 @@ import (
 // DirOutput is the server-written subdirectory holding rendered images.
 const DirOutput = "output"
 
-// DirPartial holds renders not yet placed, each job in a directory of its own
-// under it (see the tools' jobScratch). It is the server's alone: an output
-// name is a plain file name, so nothing placed in output/ and nothing of the
-// caller's lands there.
-const DirPartial = "output/.partial"
-
 // Workspace is a validated, materialized per-project directory.
 type Workspace struct {
 	ID      string
@@ -128,12 +122,25 @@ func (w *Workspace) WriteFileAtomic(rel string, data []byte) error {
 	}
 	tmp := rel + ".tmp"
 	if err := r.WriteFile(tmp, data, 0o644); err != nil {
+		_ = r.Remove(tmp) // a partial write leaves nothing
 		return mapRootErr("write", tmp, err)
 	}
 	if err := r.Rename(tmp, rel); err != nil {
+		_ = r.Remove(tmp) // nor does a rename that failed
 		return mapRootErr("rename", rel, err)
 	}
 	return nil
+}
+
+// Lstat stats a workspace-relative name without following a link there.
+func (w *Workspace) Lstat(rel string) (fs.FileInfo, error) {
+	r, err := w.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	fi, err := r.Lstat(rel)
+	return fi, mapRootErr("lstat", rel, err)
 }
 
 // Stat stats a workspace-relative path with symlink containment.
@@ -155,17 +162,6 @@ func (w *Workspace) MkdirAll(rel string) error {
 	}
 	defer r.Close()
 	return mapRootErr("mkdir", rel, r.MkdirAll(rel, 0o755))
-}
-
-// Mkdir creates one workspace-relative directory; it fails if anything is
-// already there.
-func (w *Workspace) Mkdir(rel string) error {
-	r, err := w.openRoot()
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	return mapRootErr("mkdir", rel, r.Mkdir(rel, 0o700))
 }
 
 // Remove removes one workspace-relative name: a file, a link (not what it

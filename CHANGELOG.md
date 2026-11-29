@@ -54,22 +54,24 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `batch` outside it: the engine holds a whole batch in memory, and nothing
   bounded the number before. 0 and below, which used to pass as 1, are
   refused too.
-- Each job renders into a new directory of its own with a random name under
-  `output/.partial/`, removed when the job ends. The temporary names used to
-  sit in `output/` as `<name>.tmp-<i>.png`, where a file of the caller's (an
-  earlier output named `gen.tmp`) could be overwritten and deleted by a
-  batch; and a batch cleared only the names for the count it asked for, so a
-  different count from sd.cpp could have written through a link planted at
-  another name. Two servers on the same workspace never share a directory.
+- **The engine no longer writes into the workspace.** Each job renders into
+  a private directory of its own in the system temporary directory, removed
+  when the job ends, and only the finished images are placed in `output/`.
+  The temporary names used to sit in `output/` as `<name>.tmp-<i>.png`,
+  where a file of the caller's (an earlier output named `gen.tmp`) could be
+  overwritten and deleted by a batch, and where a link planted at a name the
+  engine wrote could lead its write elsewhere.
 - The engine writes nothing when sd.cpp returns a different number of images
   than asked for. This holds for the CLI's `gen --batch` and `serve` too,
   which used to write what they got.
 - A batch reads every image before it places any, and one that still fails
-  part-way through placing removes the images it created (one it wrote over,
-  the same seed rendered before, keeps the new render); they used to stay,
-  unreported.
+  part-way through placing removes the images it created (a name that was
+  there before — an earlier render of the same seed, or a link — keeps what
+  was written over it); they used to stay, unreported. A failed write in
+  the workspace no longer leaves its `.tmp` file behind.
 - **Progress only rises and names the phase**, for `gen` (`--count` too),
-  `serve` and the MCP `check_job`. sd.cpp's progress callback counted the tiles of the image
+  `serve` and the MCP `check_job`. sd.cpp's progress callback counted the
+  tiles of the image
   decode as steps, so after sampling the fraction fell back toward 0 and
   read like `step 140/140` for an 8-step render; a batch restarted from 0 for
   every image. Progress now comes from sd.cpp's generation events: one

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -92,22 +93,20 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 		wsID := in.WorkspaceID
 		model := in.Model
 		jobID, err := d.Jobs.Submit("upscale", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
-			// Engine writes with plain os.Create (outside os.Root); render to a temp
-			// name under workspace.DirPartial, then re-materialize it atomically
-			// via os.Root.
-			// os.Create follows a symlink planted at that name: render
-			// into a scratch directory of this job's own (jobScratch),
-			// removed again on every path.
-			scratch, cleanup, err := jobScratch(ws)
+			// The engine writes with plain os.Create (outside os.Root):
+			// render into a private directory of this job's own
+			// (renderScratch), then re-materialize the image atomically via
+			// os.Root.
+			scratch, cleanup, err := renderScratch()
 			if err != nil {
 				return nil, err
 			}
 			defer cleanup()
-			tmpRel := filepath.Join(scratch, outputName+".png")
+			tmp := filepath.Join(scratch, outputName+".png")
 			finalRel := filepath.Join(workspace.DirOutput, outputName+".png")
 			uerr := d.Upscale.Upscale(ctx, UpscaleRequest{
 				Input:  inputAbs,
-				Output: ws.Path(tmpRel),
+				Output: tmp,
 				Model:  model,
 				Scale:  scale,
 			}, func(f float64, msg string) {
@@ -121,7 +120,7 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			data, err := ws.ReadFile(tmpRel)
+			data, err := os.ReadFile(tmp)
 			if err != nil {
 				return nil, mcptool.Errorf(toolerr.CodeRenderFailed, "read upscaled image: %v", err)
 			}

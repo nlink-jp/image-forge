@@ -94,14 +94,19 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   resident engine with it.)
 - **A batch is N files.** The engine writes `engine.OutputPath(name, i, N)`
   for image i with seed + i, and `generate` reads exactly those names —
-  never predict them any other way. Each job renders into a new directory
-  with a random name under `output/.partial/` (`workspace.DirPartial`,
-  `jobScratch`): `Mkdir` through the root fails if anything is there, so no
-  planted link waits in it and two servers on one workspace never share it;
-  the job removes only its own directory. Containment never depends on
-  knowing the names. A batch reads every image before placing any, and a
-  failed placement removes only the finals it created. `batch` is bounded
-  to 1..8 (`maxBatch`).
+  never predict them any other way.
+- **The engine never writes into the workspace.** It opens its files with
+  plain `os.Create`, which follows a link at the name, and the workspace is
+  the caller's to write. Each job renders into a private directory of its
+  own in the system temporary directory (`renderScratch`: `os.MkdirTemp`,
+  0700, removed when the job ends), and the images reach `output/` only
+  through the containment root (`WriteFileAtomic`). Do not move the scratch
+  back into the workspace: every variant of that (names in `output/`, a
+  shared `output/.partial`, a per-job directory under it) was found to
+  collide with the caller's files, another server, or a killed one. A batch
+  reads every image before placing any; a failed placement removes only the
+  finals whose name was not there at all (`Lstat`), and `WriteFileAtomic`
+  removes its `.tmp` on failure. `batch` is bounded to 1..8 (`maxBatch`).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
   mcptool/workdir only takes `_meta` from the call and carries pathguard's
   errors onto `mcptool.Error` (ADR-0010, ADR-0013); `LocalPath` returns

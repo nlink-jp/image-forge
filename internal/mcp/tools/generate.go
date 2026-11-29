@@ -2,11 +2,11 @@ package tools
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -225,22 +225,22 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 		jobID, err := d.Jobs.Submit("generate", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
 			// The final file names depend on the concrete seed, which we only
 			// learn after resolveSeed inside the engine. Render into a
-			// scratch directory of this job's own, then place each image at
-			// output/<output_name>-<seed>.png once the seed is known. A batch
-			// of N is N files, named by the engine's own rule from the one name
-			// it is handed.
-			scratch, cleanup, err := jobScratch(ws)
+			// private directory of this job's own (renderScratch), then place
+			// each image at output/<output_name>-<seed>.png once the seed is
+			// known. A batch of N is N files, named by the engine's own rule
+			// from the one name it is handed.
+			scratch, cleanup, err := renderScratch()
 			if err != nil {
 				return nil, err
 			}
 			defer cleanup()
-			tmpRel := filepath.Join(scratch, outputName+".png")
+			tmp := filepath.Join(scratch, outputName+".png")
 			tmps := make([]string, n)
 			for i := range tmps {
-				tmps[i] = engine.OutputPath(tmpRel, i, n)
+				tmps[i] = engine.OutputPath(tmp, i, n)
 			}
 			r := req
-			r.Output = ws.Path(tmpRel)
+			r.Output = tmp
 			seed, rerr := d.Render.Render(ctx, r, func(f float64, msg string) {
 				report(Progress{Fraction: f, Message: msg})
 			})
@@ -260,7 +260,7 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 			// either way.
 			datas := make([][]byte, n)
 			for i, t := range tmps {
-				data, err := ws.ReadFile(t)
+				data, err := os.ReadFile(t)
 				if err != nil {
 					return nil, mcptool.Errorf(toolerr.CodeRenderFailed, "read rendered image: %v", err)
 				}
@@ -271,14 +271,16 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 			for i, data := range datas {
 				s := seed + int64(i)
 				finalRel := filepath.Join(workspace.DirOutput, sprintfSeed(outputName, s))
-				_, statErr := ws.Stat(finalRel)
+				// Asked of the name itself, not of where a link there leads:
+				// only a name that was not there at all is the job's own.
+				_, statErr := ws.Lstat(finalRel)
 				if err := ws.WriteFileAtomic(finalRel, data); err != nil {
 					for _, c := range created {
 						_ = ws.Remove(c)
 					}
 					return nil, err
 				}
-				if statErr != nil { // it was not there before
+				if errors.Is(statErr, fs.ErrNotExist) {
 					created = append(created, finalRel)
 				}
 				outputs = append(outputs, Output{Path: finalRel, AbsPath: ws.Path(finalRel), Seed: s})
@@ -325,34 +327,24 @@ func resolveInput(ws *workspace.Workspace, wd workdir.Resolver, rel string) (str
 	return abs, nil
 }
 
-// jobScratch makes a directory of this job's own under workspace.DirPartial
-// and returns it, with the function that removes it again.
+// renderScratch makes a private directory (0700) of this job's own in the
+// system's temporary directory, and returns it with the function that removes
+// it again.
 //
-// The engine opens its files with plain os.Create, which follows a symlink
-// planted at the name. The directory is new — Mkdir through the containment
-// root fails if anything is already there — and its name is random, so no
-// link can wait in it, whatever names the engine then writes; and another
-// server on the same workspace, or a job after this one, never shares it. A
-// directory the root refuses — a linked output/ that leads out of the
-// workspace, say — refuses the job rather than handing the path out anyway.
-// The cleanup removes only this job's directory, and DirPartial itself once
-// nothing else is in it.
-func jobScratch(ws *workspace.Workspace) (string, func(), error) {
-	if err := ws.MkdirAll(workspace.DirPartial); err != nil {
-		return "", nil, err
+// The engine opens its files with plain os.Create, which follows a symlink at
+// the name. The workspace is the caller's to write, so the engine never writes
+// there: it renders here, where nothing the caller placed can be, and the
+// images reach the workspace through the containment root (WriteFileAtomic).
+// Each job's directory is new and its name random, so two servers, or two
+// jobs, never share one, and the cleanup removes only it. A process killed
+// mid-render leaves its directory to the system's own temporary-file
+// cleanup; nothing is left in the workspace.
+func renderScratch() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "image-forge-render-")
+	if err != nil {
+		return "", nil, mcptool.Errorf(toolerr.CodeRenderFailed, "a directory to render into: %v", err)
 	}
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "scratch directory: %v", err)
-	}
-	dir := filepath.Join(workspace.DirPartial, hex.EncodeToString(b[:]))
-	if err := ws.Mkdir(dir); err != nil {
-		return "", nil, err
-	}
-	return dir, func() {
-		_ = ws.RemoveAll(dir)
-		_ = ws.Remove(workspace.DirPartial) // only once empty: another job may be using it
-	}, nil
+	return dir, func() { _ = os.RemoveAll(dir) }, nil
 }
 
 // maxBatch bounds batch: the engine renders a whole batch in memory.
