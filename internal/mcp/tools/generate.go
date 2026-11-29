@@ -231,8 +231,14 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 			for i := range tmps {
 				tmps[i] = engine.OutputPath(tmpRel, i, n)
 			}
+			// The single-image name is cleared for a batch too: a name
+			// the engine might write is never left to a planted link.
+			cleared := tmps
+			if n > 1 {
+				cleared = append([]string{tmpRel}, tmps...)
+			}
 			clear := func() {
-				for _, t := range tmps {
+				for _, t := range cleared {
 					_ = ws.RemoveAll(t)
 				}
 			}
@@ -243,7 +249,7 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 			// it — so the engine always creates the files fresh. A removal that
 			// cannot be done inside the root (a linked output/ directory, say)
 			// refuses the job rather than handing the path out anyway.
-			for _, t := range tmps {
+			for _, t := range cleared {
 				if err := ws.RemoveAll(t); err != nil {
 					return nil, err
 				}

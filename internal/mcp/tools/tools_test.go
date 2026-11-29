@@ -859,3 +859,37 @@ func TestGenerateRefusesABatchOutOfRange(t *testing.T) {
 		}
 	}
 }
+
+// A batch clears the single-image name as well as the indexed ones: a link
+// planted at any name the engine might write is gone before it renders.
+func TestABatchClearsEveryNameTheEngineMightWrite(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 5})
+	root := seedWorkspace(t, "proj")
+	outside := filepath.Join(t.TempDir(), "target.png")
+	if err := os.MkdirAll(filepath.Join(root, "proj", "output"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	planted := []string{"gen.tmp.png", "gen.tmp-0.png", "gen.tmp-1.png"}
+	for _, name := range planted {
+		if err := os.Symlink(outside, filepath.Join(root, "proj", "output", name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	out, err := h.call("generate", map[string]any{
+		"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl", "batch": 2,
+	})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if st := h.pollDone(out.(map[string]any)["job_id"].(string)); st.State != "done" {
+		t.Fatalf("state %s: %v", st.State, st.Error)
+	}
+	for _, name := range planted {
+		if _, err := os.Lstat(filepath.Join(root, "proj", "output", name)); !os.IsNotExist(err) {
+			t.Errorf("%s survived the batch (lstat: %v)", name, err)
+		}
+	}
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Errorf("the render reached the link's target (stat: %v)", err)
+	}
+}

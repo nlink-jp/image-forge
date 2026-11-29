@@ -436,6 +436,12 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 	}
 
 	n := int(res.count)
+	// The caller knows the names only from the batch it asked for
+	// (OutputPath(req.Output, i, batch)); a different count would write
+	// names it never prepared, so nothing is written.
+	if n != batch {
+		return fmt.Errorf("sdcpp: asked for %d images, got %d", batch, n)
+	}
 	list := unsafe.Slice(res.items, n)
 	base := int64(g.seed) // sd.cpp uses request.seed + b for the b-th batch image
 	for i := 0; i < n; i++ {
