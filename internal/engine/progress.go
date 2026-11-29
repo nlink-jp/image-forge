@@ -42,10 +42,9 @@ func (g *generationProgress) event(stage, detail string, pass int, completed, to
 	case "sampling":
 		msg = g.sampling(pass, completed, total)
 	case "preparing":
+		// sd.cpp passes its LoRA step ("loras") whether or not any LoRA
+		// was asked for, so it is not named apart.
 		msg = "preparing"
-		if detail == "loras" {
-			msg = "applying LoRAs"
-		}
 	case "conditioning":
 		msg = "encoding the prompt"
 		if detail == "image_condition" {

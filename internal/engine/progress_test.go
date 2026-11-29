@@ -94,7 +94,7 @@ func TestUnplannedEventsNeitherOverrunNorFall(t *testing.T) {
 		{"sampling", "", 1, 5, 10, "step 5/10", 0.5 * sampledShare},
 	})
 	runEvents(t, newGenerationProgress(1, false), []genEvent{
-		{"preparing", "loras", 0, 0, 0, "applying LoRAs", 0},
+		{"preparing", "loras", 0, 0, 0, "preparing", 0},
 		{"conditioning", "image_condition", 0, 0, 0, "encoding the input image", 0},
 		{"vae_encode", "", 0, 0, 0, "encoding the input image", 0},
 	})
