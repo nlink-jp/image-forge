@@ -95,7 +95,7 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
     "sampler": {"type": "string", "description": "Sampler (override the model profile)"},
     "scheduler": {"type": "string", "description": "Scheduler: discrete|karras|exponential|ays|..."},
     "clip_skip": {"type": "integer", "description": "CLIP skip (override the model profile)"},
-    "batch": {"type": "integer", "description": "Images per run (sequential seeds)"},
+    "batch": {"type": "integer", "description": "Images per run, 1 to 8 (sequential seeds; one output each)"},
     "init": {"type": "string", "description": "img2img init image, workspace-relative path (place it in the workspace first)"},
     "mask": {"type": "string", "description": "inpaint mask, workspace-relative path; requires init (white=regenerate, black=keep)"},
     "strength": {"type": "number", "description": "img2img denoise strength 0..1 (with init)"},
@@ -129,6 +129,11 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 		}
 		if in.Control != "" && in.ControlNet == "" {
 			return nil, argErr("control", "control requires control_net (a ControlNet needs a model)")
+		}
+		// The engine holds a whole batch in memory at once, and nothing
+		// else bounds a number the model chose.
+		if in.Batch != nil && (*in.Batch < 1 || *in.Batch > maxBatch) {
+			return nil, argErr("batch", fmt.Sprintf("batch must be 1 to %d, got %d", maxBatch, *in.Batch))
 		}
 
 		model := in.Model
@@ -211,20 +216,37 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 		}
 
 		wsID := in.WorkspaceID
+		n := 1
+		if in.Batch != nil && *in.Batch > 1 {
+			n = *in.Batch
+		}
 		jobID, err := d.Jobs.Submit("generate", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
-			// The final file name depends on the concrete seed, which we only learn
-			// after resolveSeed inside the engine. Render to a temp name, then rename
-			// to output/<output_name>-<seed>.png once the seed is known.
+			// The final file names depend on the concrete seed, which we only
+			// learn after resolveSeed inside the engine. Render to a temporary
+			// name, then place each image at output/<output_name>-<seed>.png
+			// once the seed is known. A batch of N is N files, named by the
+			// engine's own rule from the one name it is handed.
 			tmpRel := filepath.Join(workspace.DirOutput, outputName+".tmp.png")
-			// The engine opens r.Output with plain os.Create, which follows a
-			// symlink planted at that name and writes the render outside the
-			// workspace. Clear the name through the containment root first —
+			tmps := make([]string, n)
+			for i := range tmps {
+				tmps[i] = engine.OutputPath(tmpRel, i, n)
+			}
+			clear := func() {
+				for _, t := range tmps {
+					_ = ws.RemoveAll(t)
+				}
+			}
+			// The engine opens each name with plain os.Create, which follows a
+			// symlink planted there and writes the render outside the
+			// workspace. Clear every name through the containment root first —
 			// an os.Root remove unlinks the link itself instead of following
-			// it — so the engine always creates the file fresh. A removal that
+			// it — so the engine always creates the files fresh. A removal that
 			// cannot be done inside the root (a linked output/ directory, say)
 			// refuses the job rather than handing the path out anyway.
-			if err := ws.RemoveAll(tmpRel); err != nil {
-				return nil, err
+			for _, t := range tmps {
+				if err := ws.RemoveAll(t); err != nil {
+					return nil, err
+				}
 			}
 			r := req
 			r.Output = ws.Path(tmpRel)
@@ -232,33 +254,35 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
 				report(Progress{Fraction: f, Message: msg})
 			})
 			if rerr != nil {
+				clear()
 				return nil, mapRenderErr(rerr)
 			}
 			// A job cancelled while it rendered places no image, and its
-			// temporary file goes: no client is waiting for it
+			// temporary files go: no client is waiting for them
 			// (server-migration §5).
 			if err := ctx.Err(); err != nil {
-				_ = ws.RemoveAll(tmpRel)
+				clear()
 				return nil, err
 			}
-			finalRel := filepath.Join(workspace.DirOutput, sprintfSeed(outputName, seed))
-			data, err := ws.ReadFile(tmpRel)
-			if err != nil {
-				return nil, mcptool.Errorf(toolerr.CodeRenderFailed, "read rendered image: %v", err)
+			defer clear()
+			outputs := make([]Output, 0, n)
+			for i, t := range tmps {
+				s := seed + int64(i)
+				finalRel := filepath.Join(workspace.DirOutput, sprintfSeed(outputName, s))
+				data, err := ws.ReadFile(t)
+				if err != nil {
+					return nil, mcptool.Errorf(toolerr.CodeRenderFailed, "read rendered image: %v", err)
+				}
+				if err := ws.WriteFileAtomic(finalRel, data); err != nil {
+					return nil, err
+				}
+				outputs = append(outputs, Output{Path: finalRel, AbsPath: ws.Path(finalRel), Seed: s})
 			}
-			if err := ws.WriteFileAtomic(finalRel, data); err != nil {
-				return nil, err
-			}
-			_ = ws.RemoveAll(tmpRel)
 			return GenerateResult{
 				WorkspaceID: wsID,
 				Model:       model,
 				Prompt:      in.Prompt,
-				Outputs: []Output{{
-					Path:    finalRel,
-					AbsPath: ws.Path(finalRel),
-					Seed:    seed,
-				}},
+				Outputs:     outputs,
 			}, nil
 		})
 		if err != nil {
@@ -295,6 +319,9 @@ func resolveInput(ws *workspace.Workspace, wd workdir.Resolver, rel string) (str
 	}
 	return abs, nil
 }
+
+// maxBatch bounds batch: the engine renders a whole batch in memory.
+const maxBatch = 8
 
 // sprintfSeed builds "<base>-<seed>.png".
 func sprintfSeed(base string, seed int64) string {

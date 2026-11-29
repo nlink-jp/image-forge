@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,8 +43,21 @@ func (f *fakeRenderer) Render(ctx context.Context, req RenderRequest, report fun
 	if f.failWith != nil {
 		return 0, f.failWith
 	}
-	if err := os.WriteFile(req.Output, []byte("PNGDATA"), 0o644); err != nil {
-		return 0, err
+	// The engine's names: req.Output for one image, <base>-<i><ext> for a
+	// batch (engine/output.go).
+	n := 1
+	if req.Batch != nil && *req.Batch > 1 {
+		n = *req.Batch
+	}
+	for i := 0; i < n; i++ {
+		out := req.Output
+		if n > 1 {
+			ext := filepath.Ext(out)
+			out = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(out, ext), i, ext)
+		}
+		if err := os.WriteFile(out, []byte(fmt.Sprintf("PNGDATA-%d", i)), 0o644); err != nil {
+			return 0, err
+		}
 	}
 	if f.afterRender != nil {
 		f.afterRender()
@@ -744,5 +758,54 @@ func TestAWorkspaceInputInAServerDirectoryIsRefused(t *testing.T) {
 	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodePathNotAllowed {
 		t.Errorf("generate with an init in a server directory = %v, want %s", err, toolerr.CodePathNotAllowed)
+	}
+}
+
+// A batch places one image per seed, base..base+N-1, each read from the name
+// the engine wrote it under; no temporary file is left (it used to read a
+// name the engine never writes for a batch, and fail).
+func TestGenerateBatchPlacesEveryImage(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 100})
+	root := seedWorkspace(t, "proj")
+	out, err := h.call("generate", map[string]any{
+		"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl", "batch": 3, "output_name": "cat",
+	})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	st := h.pollDone(out.(map[string]any)["job_id"].(string))
+	if st.State != "done" {
+		t.Fatalf("state %s: %v", st.State, st.Error)
+	}
+	res := st.Result.(GenerateResult)
+	if len(res.Outputs) != 3 {
+		t.Fatalf("outputs = %+v", res.Outputs)
+	}
+	for i, o := range res.Outputs {
+		if o.Seed != int64(100+i) || o.Path != filepath.Join("output", fmt.Sprintf("cat-%d.png", 100+i)) {
+			t.Errorf("output %d = %+v", i, o)
+		}
+		if b, err := os.ReadFile(filepath.Join(root, "proj", o.Path)); err != nil || string(b) != fmt.Sprintf("PNGDATA-%d", i) {
+			t.Errorf("output %d holds %q (%v)", i, b, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*.tmp*")); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+// batch is bounded before anything is queued: the engine holds a whole batch
+// in memory, and the number is the model's to choose.
+func TestGenerateRefusesABatchOutOfRange(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 1})
+	root := seedWorkspace(t, "proj")
+	for _, b := range []int{0, -1, maxBatch + 1, 1 << 40} {
+		_, err := h.call("generate", map[string]any{
+			"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl", "batch": b,
+		})
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != "batch" {
+			t.Errorf("batch %d: err = %v, want invalid_arguments naming batch", b, err)
+		}
 	}
 }

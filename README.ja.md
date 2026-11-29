@@ -295,7 +295,8 @@ voice-/video-studio の MCP サーバー同様 **file-mediated**（ツールは�
   `clip_skip`, `batch`, `init`/`mask`/`strength`（img2img/inpaint、ワークスペース相対
   パス）, `loras`（`["name-or-path:weight"]`）, `control_net` + `control`（制御画像、
   ワークスペース相対）+ `control_strength` + `canny`, `hires`(auto/on/off) +
-  `hires_scale`/`hires_denoise`/`hires_upscaler`/`hires_model`, `output_name`。`job_id` を返す。
+  `hires_scale`/`hires_denoise`/`hires_upscaler`/`hires_model`, `output_name`。
+  `batch` は 1〜8 で、バッチの各画像が seed + 添字の出力として 1 件ずつ返る。`job_id` を返す。
 - **`upscale`** — ワークスペース画像の Real-ESRGAN 拡大を投入: `workspace_id` +
   `input`（必須）、任意で `model`/`scale`/`output_name`。`job_id` を返す。
 - **`check_job`** — `job_id` をポーリング: `state`(queued/running/done/error)・進捗、

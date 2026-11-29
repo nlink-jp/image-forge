@@ -320,7 +320,8 @@ Tools:
   `control_net` + `control` (a workspace-relative control image) +
   `control_strength` + `canny`, `hires` (auto/on/off) +
   `hires_scale`/`hires_denoise`/`hires_upscaler`/`hires_model`, `output_name`.
-  Returns a `job_id`.
+  `batch` is 1 to 8; each image of a batch is its own output, with seed + its
+  index. Returns a `job_id`.
 - **`upscale`** — enqueue a Real-ESRGAN upscale of a workspace image:
   `workspace_id` + `input` (required), optional `model`/`scale`/`output_name`.
   Returns a `job_id`.

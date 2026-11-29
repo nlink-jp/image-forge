@@ -15,8 +15,8 @@ func TestOutputPath(t *testing.T) {
 		{"noext", 1, 2, "noext-1.png"}, // missing ext defaults to .png
 	}
 	for _, c := range cases {
-		if got := outputPath(c.base, c.i, c.total); got != c.want {
-			t.Errorf("outputPath(%q,%d,%d) = %q, want %q", c.base, c.i, c.total, got, c.want)
+		if got := OutputPath(c.base, c.i, c.total); got != c.want {
+			t.Errorf("OutputPath(%q,%d,%d) = %q, want %q", c.base, c.i, c.total, got, c.want)
 		}
 	}
 }

@@ -29,6 +29,8 @@ import (
 type Renderer interface {
 	// Render renders req, writing the image to req.Output (an absolute path).
 	// report is called with 0..1 progress. Returns the seed actually used.
+	// A batch of N writes engine.OutputPath(req.Output, i, N) for i in
+	// 0..N-1, image i with the returned seed + i, as the engine does.
 	Render(ctx context.Context, req RenderRequest, report func(fraction float64, message string)) (seed int64, err error)
 }
 

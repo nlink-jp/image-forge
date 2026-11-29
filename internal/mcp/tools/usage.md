@@ -64,6 +64,8 @@ Required: `workspace_id`, `prompt`.
 - `seed` — integer; `-1` = random (the concrete seed is reported back).
 - `steps`, `cfg`, `width`, `height`, `sampler`, `scheduler`, `clip_skip`,
   `batch` — override the model profile's defaults.
+- `batch` — images per run, `1` to `8`. Image *i* gets seed + *i* and its own
+  entry in `outputs`.
 - `init` — img2img source, a workspace-relative image path.
 - `mask` — inpaint mask, a workspace-relative image path; **requires `init`**
   (white = regenerate, black = keep).

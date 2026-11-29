@@ -440,7 +440,7 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 	base := int64(g.seed) // sd.cpp uses request.seed + b for the b-th batch image
 	for i := 0; i < n; i++ {
 		seed := base + int64(i)
-		path := outputPath(req.Output, i, n)
+		path := OutputPath(req.Output, i, n)
 		var meta []PNGText
 		if req.Metadata != nil {
 			meta = req.Metadata(seed) // per-image metadata records this image's seed
