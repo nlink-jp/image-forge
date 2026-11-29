@@ -49,9 +49,9 @@ main.go                     entry; injects version; delegates to internal/cli
 internal/cli/               dispatch (cli.go); gen (gen.go); models (models.go); serve (serve.go);
                             upscale (upscale.go); mcp server bootstrap (mcp.go); shared resident
                             engine (render.go); model-resolution + profile/hires merge (resolve.go)
-internal/mcp/               `image-forge mcp` MCP stdio server (ADR-0003): transport (holds stdin/stdout),
-                            mcpserver (thin layer over nlink-jp/mcp, both MCP eras; ADR-0012), toolerr ({code,message,details}),
-                            job (async FIFO worker), workspace (os.Root containment), tools
+internal/mcp/               `image-forge mcp` MCP stdio server (ADR-0003): tools on nlink-jp/mcptool
+                            (ADR-0013) over nlink-jp/mcp (both MCP eras; ADR-0012), toolerr (codes only),
+                            workspace (os.Root containment), tools
                             (get_usage/generate/check_job/list_models/upscale)
 internal/profile/           model profiles, per-arch defaults, arch Detect (the gotcha-hiding core)
 internal/catalog/           curated model catalog (kind, content_rating, license + license_source/license_flags/attribution, trigger_words, RAM tier, source) + Profile()
@@ -73,17 +73,27 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
 
 ## Gotchas
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0012, organization ADR-030
-  §6). Nothing outside the module handles `initialize` or `server/discover`;
-  tests open the server with the module's `client` and run its three probe
-  clients. An unknown tool is -32602 and a panic in a call -32603 — the
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0012, ADR-0013; organization ADR-030 §6, ADR-031). Nothing outside the
+  module handles `initialize` or `server/discover`. Tools register through
+  `mcptool.Add` with their argument structs; `internal/cli/mcp.go` serves with
+  `serve.Run`, guards stdout with `serve.GuardStdout`, hands the job manager
+  (`tools.NewJobs`, mcptool/job, one runner) to it as background work drained
+  for `jobDrain`, and frees the engine in `afterDrain` only when the jobs
+  stopped in time. Tests drive the server through `tooltest` (the harness in
+  `tools_test.go`, `contract_test.go`, `check_job_test.go`; `usage_test.go`
+  holds the manual to every code); compare codes whole — `invalid_arguments`
+  contains `invalid_argument`. `check_job`'s states are `failed`, not
+  `error`, and `cancelled` for a job the server stopped. An unknown tool is -32602 and a panic in a call -32603 — the
   module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
   the job manager's, even while it waits for input (the old loop looked at
   its ctx only between lines, so a signal while it waited for input was
   ignored until stdin closed, the resident engine with it).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
-  `internal/mcp/workdir` only takes `_meta` from the context and carries
-  pathguard's errors onto `toolerr` (ADR-0010). Do not add a location list or a
+  mcptool/workdir only takes `_meta` from the call and carries pathguard's
+  errors onto `mcptool.Error` (ADR-0010, ADR-0013); `LocalPath` returns
+  `(reason, why)`. `generate` and `upscale` read their work directory only
+  through `Resolve`: a runtime may name it in `_meta` alone (mcptool v0.1.5). Do not add a location list or a
   name comparison here; a fix to the judgement is a pathguard release and a
   dependency bump. `mcpGuards` in `internal/cli/mcp.go` wires every guard: the
   work-directory resolver (data, models and config directories), the workspace
@@ -144,7 +154,7 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   installed whenever not rendering (`ifg_silence_progress`, called before
   `new_sd_ctx` and restored after each render) so sd.cpp never printf's; (2)
   `runMCP` also dups the real stdout for the transport and repoints fd 1 at stderr
-  (`redirectStdoutToStderr` in `mcp.go`) as defense-in-depth. Verify with a stdio
+  (mcptool's `serve.GuardStdout`, as `mcpClaim` in `mcp.go`) as defense-in-depth. Verify with a stdio
   client (open→generate→check_job→PNG; the probe clients of nlink-jp/mcp's
   `mcpprobe` open it in either era); a blank/garbage line on the response
   stream means something reached stdout anyway.
