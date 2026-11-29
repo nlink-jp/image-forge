@@ -7,16 +7,14 @@
 package tools
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
-	"strings"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/job"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 )
 
@@ -114,7 +112,7 @@ type Deps struct {
 	WS *workspace.Manager
 	// WorkDir resolves and validates the per-call work directory: the
 	// argument, then the request's _meta, then an error (organization
-	// ADR-021). Build it with workdir.NewResolver; the zero value refuses
+	// ADR-021). Build it with mcptool/workdir.New; the zero value refuses
 	// every call.
 	WorkDir workdir.Resolver
 	// Render performs the actual generation (real engine or a test fake).
@@ -123,53 +121,53 @@ type Deps struct {
 	Upscale Upscaler
 	// ListModels backs the list_models tool (injected; see ModelLister).
 	ListModels ModelLister
-	// Jobs tracks background (async) renders via a single FIFO worker.
-	Jobs *job.Manager
+	// Jobs tracks background (async) renders with one runner, in order
+	// (mcptool/job; NewJobs builds it).
+	Jobs *job.Manager[Progress]
 	// Logger is optional.
 	Logger *slog.Logger
 }
 
-// Register attaches all tools to the MCP server.
-func Register(srv *mcpserver.Server, d *Deps) {
+// Register adds the tools to the MCP server, in the order tools/list shows
+// them. mcptool checks each schema against its argument struct and decodes
+// the arguments before a tool runs (ADR-0013).
+func Register(ms *mcptool.Server, d *Deps) error {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
 	if d.Jobs == nil {
-		d.Jobs = job.NewManager(context.Background())
+		d.Jobs = NewJobs()
 	}
-	registerGetUsage(srv, d)
-	registerGenerate(srv, d)
-	registerUpscale(srv, d)
-	registerCheckJob(srv, d)
-	registerListModels(srv, d)
+	for _, reg := range []func(*mcptool.Server, *Deps) error{registerGetUsage, registerGenerate, registerUpscale, registerCheckJob, registerListModels} {
+		if err := reg(ms, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Progress is a coarse view of how far a render has advanced.
+type Progress struct {
+	Fraction float64 `json:"fraction"`          // 0..1 (best-effort; the engine reports sampling steps)
+	Message  string  `json:"message,omitempty"` // e.g. "loading model", "step 12/30"
+}
+
+// NewJobs is the job manager the server renders on: one job at a time, in
+// the order submitted, so the Metal engine is only ever driven by a single
+// goroutine. Jobs are not persisted: after a restart check_job answers
+// job_not_found, and re-running generate is safe.
+func NewJobs() *job.Manager[Progress] {
+	return job.New[Progress](job.Options{Runners: 1})
 }
 
 // retiredWorkDirNames are the spellings the work directory argument carried
-// across the fleet before org ADR-021 settled on work_dir.
+// across the fleet before org ADR-021 settled on work_dir. They get no
+// special treatment any more (ADR-0013): an argument by any of these names is
+// unknown, like any other. The contract tests keep them out of the schemas.
 var retiredWorkDirNames = []string{"workspace_root", "workspaceRoot", "workspace_dir"}
 
-// unmarshalStrict decodes tool arguments, rejecting unknown fields so agent
-// typos surface as invalid_arguments instead of being silently ignored.
-//
-// A caller sending one of the retired work-directory spellings is told the new
-// name rather than left to guess from "unknown field": the rename is ours, and
-// a caller working from an older manual should need one turn to recover, not a
-// schema re-read.
-func unmarshalStrict(args json.RawMessage, into any) error {
-	if len(args) == 0 {
-		args = json.RawMessage("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		msg := err.Error()
-		for _, old := range retiredWorkDirNames {
-			if strings.Contains(msg, `unknown field "`+old+`"`) {
-				return toolerr.Newf(toolerr.CodeWorkDirRequired,
-					"%q was renamed to work_dir: pass the absolute path of a directory you can read back", old)
-			}
-		}
-		return toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
-	}
-	return nil
+// argErr refuses the argument name inside a handler: the same code as a
+// refusal at decoding, so a caller handles argument errors by one code.
+func argErr(name, msg string) error {
+	return mcptool.NewError(toolerr.CodeInvalidArguments, msg).With("argument", name)
 }

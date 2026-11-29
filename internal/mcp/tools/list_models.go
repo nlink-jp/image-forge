@@ -3,13 +3,18 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
-	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
+	"github.com/nlink-jp/mcptool"
 )
 
-func registerListModels(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+// listModelsArgs are list_models' arguments; their names are its schema's.
+type listModelsArgs struct {
+	Scope string `json:"scope"`
+}
+
+func registerListModels(ms *mcptool.Server, d *Deps) error {
+	return mcptool.Add(ms, mcptool.Tool{
 		Name: "list_models",
 		Description: "List diffusion models as JSON. scope=installed (default) lists models ready to generate with; " +
 			"scope=catalog lists the curated models available to pull (the user pulls them with the CLI); scope=all " +
@@ -21,13 +26,7 @@ func registerListModels(srv *mcpserver.Server, d *Deps) {
   },
   "additionalProperties": false
 }`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct {
-			Scope string `json:"scope"`
-		}
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
+	}, func(_ context.Context, in listModelsArgs) (any, error) {
 		scope := in.Scope
 		if scope == "" {
 			scope = "installed"
@@ -35,15 +34,16 @@ func registerListModels(srv *mcpserver.Server, d *Deps) {
 		switch scope {
 		case "installed", "catalog", "all":
 		default:
-			return nil, toolerr.Newf(toolerr.CodeInvalidScope,
-				"invalid scope %q: want installed|catalog|all", scope)
+			return nil, argErr("scope", fmt.Sprintf("invalid scope %q: want installed|catalog|all", scope))
 		}
+		// Neither failure is about the arguments: they are this server's own
+		// (internal_error), not the caller's to fix (ADR-0013).
 		if d.ListModels == nil {
-			return nil, toolerr.New(toolerr.CodeInvalidArguments, "list_models is not available in this build")
+			return nil, mcptool.NewError(mcptool.CodeInternal, "list_models is not available in this build")
 		}
 		listing, err := d.ListModels(scope)
 		if err != nil {
-			return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "list models: %v", err)
+			return nil, mcptool.Errorf(mcptool.CodeInternal, "list models: %v", err)
 		}
 		return listing, nil
 	})

@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/job"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/image-forge/internal/engine"
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 )
 
@@ -67,8 +69,8 @@ type GenerateResult struct {
 	Outputs     []Output `json:"outputs"`
 }
 
-func registerGenerate(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+func registerGenerate(ms *mcptool.Server, d *Deps) error {
+	return mcptool.Add(ms, mcptool.Tool{
 		Name: "generate",
 		Description: "Enqueue an image-generation job and return a job_id immediately. The image is rendered in the " +
 			"background by the embedded diffusion engine (renders are serialized) and written to the workspace's " +
@@ -115,22 +117,18 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
   },
   "additionalProperties": false
 }`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in generateArgs
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
+	}, func(ctx context.Context, in generateArgs) (any, error) {
 		if in.WorkspaceID == "" {
-			return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")
+			return nil, argErr("workspace_id", "workspace_id must not be empty")
 		}
 		if in.Prompt == "" {
-			return nil, toolerr.New(toolerr.CodeMissingArgument, "prompt is required")
+			return nil, argErr("prompt", "prompt must not be empty")
 		}
 		if in.Mask != "" && in.Init == "" {
-			return nil, toolerr.New(toolerr.CodeInvalidArguments, "mask requires init (inpaint needs a base image)")
+			return nil, argErr("mask", "mask requires init (inpaint needs a base image)")
 		}
 		if in.Control != "" && in.ControlNet == "" {
-			return nil, toolerr.New(toolerr.CodeInvalidArguments, "control requires control_net (a ControlNet needs a model)")
+			return nil, argErr("control", "control requires control_net (a ControlNet needs a model)")
 		}
 
 		model := in.Model
@@ -138,7 +136,7 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 			model = d.DefaultModel
 		}
 		if model == "" {
-			return nil, toolerr.New(toolerr.CodeModelRequired,
+			return nil, mcptool.NewError(toolerr.CodeModelRequired,
 				"no model given and no default_model configured — call list_models and pass one as \"model\"")
 		}
 
@@ -147,7 +145,7 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 			outputName = "gen"
 		}
 		if strings.ContainsAny(outputName, `/\`) || strings.Contains(outputName, "..") {
-			return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "output_name must be a plain file name, got %q", in.OutputName)
+			return nil, argErr("output_name", fmt.Sprintf("output_name must be a plain file name, got %q", in.OutputName))
 		}
 
 		workDir, err := d.WorkDir.Resolve(ctx, in.WorkDir)
@@ -213,7 +211,7 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 		}
 
 		wsID := in.WorkspaceID
-		jobID := d.Jobs.Submit(func(ctx context.Context, report func(job.Progress)) (any, error) {
+		jobID, err := d.Jobs.Submit("generate", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
 			// The final file name depends on the concrete seed, which we only learn
 			// after resolveSeed inside the engine. Render to a temp name, then rename
 			// to output/<output_name>-<seed>.png once the seed is known.
@@ -231,7 +229,7 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 			r := req
 			r.Output = ws.Path(tmpRel)
 			seed, rerr := d.Render.Render(ctx, r, func(f float64, msg string) {
-				report(job.Progress{Fraction: f, Message: msg})
+				report(Progress{Fraction: f, Message: msg})
 			})
 			if rerr != nil {
 				return nil, mapRenderErr(rerr)
@@ -246,7 +244,7 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 			finalRel := filepath.Join(workspace.DirOutput, sprintfSeed(outputName, seed))
 			data, err := ws.ReadFile(tmpRel)
 			if err != nil {
-				return nil, toolerr.Newf(toolerr.CodeRenderFailed, "read rendered image: %v", err)
+				return nil, mcptool.Errorf(toolerr.CodeRenderFailed, "read rendered image: %v", err)
 			}
 			if err := ws.WriteFileAtomic(finalRel, data); err != nil {
 				return nil, err
@@ -263,7 +261,10 @@ func registerGenerate(srv *mcpserver.Server, d *Deps) {
 				}},
 			}, nil
 		})
-		return map[string]any{"job_id": jobID, "state": job.StateQueued}, nil
+		if err != nil {
+			return nil, submitError(err)
+		}
+		return map[string]any{"job_id": jobID, "state": string(job.Queued)}, nil
 	})
 }
 
@@ -286,8 +287,8 @@ func resolveInput(ws *workspace.Workspace, wd workdir.Resolver, rel string) (str
 	// anything asks whether it is there: "not in the workspace" against
 	// "refused" would tell the caller which of them exist. pathguard follows
 	// the links on the path itself.
-	if why := wd.LocalPath(abs, abs); why != "" {
-		return "", toolerr.Newf(toolerr.CodePathNotAllowed, "%q is refused: %s", rel, why)
+	if _, why := wd.LocalPath(abs, abs); why != "" {
+		return "", mcptool.Errorf(toolerr.CodePathNotAllowed, "%q is refused: %s", rel, why)
 	}
 	if err := ws.VerifyRegular(cleaned); err != nil {
 		return "", err
@@ -302,15 +303,15 @@ func sprintfSeed(base string, seed int64) string {
 
 // mapRenderErr maps an engine error to a structured tool error. A build without
 // the diffusion runtime (engine.ErrNoRuntime) becomes no_runtime; anything else
-// becomes render_failed (unless already a *toolerr.Error, e.g. model_not_found
+// becomes render_failed (unless already a *mcptool.Error, e.g. model_not_found
 // from resolveModel — which the job manager preserves under errors.As).
 func mapRenderErr(err error) error {
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if errors.As(err, &te) {
 		return te
 	}
 	if errors.Is(err, engine.ErrNoRuntime) {
-		return toolerr.New(toolerr.CodeNoRuntime, err.Error())
+		return mcptool.NewError(toolerr.CodeNoRuntime, err.Error())
 	}
-	return toolerr.New(toolerr.CodeRenderFailed, err.Error())
+	return mcptool.NewError(toolerr.CodeRenderFailed, err.Error())
 }

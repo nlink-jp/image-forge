@@ -1,15 +1,16 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 )
 
 // The work-directory contract (organization ADR-021) is a rule about every
@@ -18,7 +19,7 @@ import (
 
 func TestNoToolSchemaCarriesARetiredWorkDirName(t *testing.T) {
 	h := newHarness(t, nil)
-	tools := h.srv.Tools()
+	tools := h.ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 5 {
@@ -36,7 +37,7 @@ func TestNoToolSchemaCarriesARetiredWorkDirName(t *testing.T) {
 
 func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 	h := newHarness(t, nil)
-	tools := h.srv.Tools()
+	tools := h.ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 5 {
@@ -72,24 +73,22 @@ func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 func TestGenerateRequiresAWorkDir(t *testing.T) {
 	h := newHarness(t, nil)
 	_, err := h.call("generate", map[string]any{"workspace_id": "proj", "prompt": "x", "model": "sdxl"})
-	if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkDirRequired, "")) {
 		t.Fatalf("err = %v, want work_dir_required", err)
 	}
 }
 
-// The rename is ours, so a caller working from an older manual recovers in one
-// turn rather than guessing what "unknown field" meant.
-func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
+// A retired spelling is an unknown argument like any other: organization
+// ADR-021 §4's one-release grace is over (ADR-0013).
+func TestARetiredSpellingIsAnUnknownArgument(t *testing.T) {
 	h := newHarness(t, nil)
 	for _, old := range retiredWorkDirNames {
 		_, err := h.call("generate", map[string]any{
 			"workspace_id": "proj", "prompt": "x", "model": "sdxl", old: t.TempDir(),
 		})
-		if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
-			t.Errorf("%s: err = %v, want work_dir_required", old, err)
-		}
-		if err != nil && !strings.Contains(err.Error(), "work_dir") {
-			t.Errorf("%s: error does not name the new argument: %v", old, err)
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != old {
+			t.Errorf("%s: err = %v, want invalid_arguments naming it", old, err)
 		}
 	}
 }
@@ -98,18 +97,13 @@ func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
 // does not have to carry an argument it cannot get wrong.
 func TestWorkDirComesFromRequestMeta(t *testing.T) {
 	h := newHarness(t, nil)
-	hint, err := json.Marshal(seedWorkspace(t, "proj"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := mcpserver.WithRequestMeta(context.Background(),
-		map[string]json.RawMessage{workdir.MetaKey: hint})
+	root := seedWorkspace(t, "proj")
 
 	args, err := json.Marshal(map[string]any{"workspace_id": "proj", "prompt": "x", "model": "sdxl"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := h.srv.Call(ctx, "generate", args)
+	out, err := callOn(t, h.cl, "generate", args, map[string]any{workdir.MetaKey: root})
 	if err != nil {
 		t.Fatalf("generate with only a _meta work dir: %v", err)
 	}
@@ -128,7 +122,7 @@ func TestWorkDirComesFromRequestMeta(t *testing.T) {
 // silently because nothing compiles it.
 func TestNoToolDescriptionNamesARetiredWorkDirName(t *testing.T) {
 	h := newHarness(t, nil)
-	tools := h.srv.Tools()
+	tools := h.ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 5 {
@@ -172,7 +166,7 @@ func TestInstructionsNameTheWorkDirContract(t *testing.T) {
 // and is blind to this one; JSON Schema itself permits it, so nothing else
 // catches it either.
 func TestEveryRequiredNameIsDeclared(t *testing.T) {
-	tools := newHarness(t, nil).srv.Tools()
+	tools := newHarness(t, nil).ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 5 {

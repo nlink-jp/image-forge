@@ -5,7 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
 )
 
 // usageMarkdown is the client-neutral operating manual returned by get_usage:
@@ -27,20 +27,14 @@ const Instructions = "image-forge mcp generates images locally via an embedded d
 	"Call the get_usage tool before your first generation to learn the workspace model, the generate " +
 	"parameters, the job lifecycle, and the error recovery table."
 
-func registerGetUsage(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+func registerGetUsage(ms *mcptool.Server, d *Deps) error {
+	return mcptool.AddNoArgs(ms, mcptool.Tool{
 		Name: "get_usage",
 		Description: "Return this server's operating manual (markdown): the work_dir contract and the workspace model, " +
 			"the generate parameters, the async job lifecycle (generate -> job_id -> check_job), how to " +
 			"reference input images, and the error recovery table. Call it once before your first generation.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct{}
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
-		return mcpserver.RawResult{
-			Content: []mcpserver.ContentBlock{{Type: "text", Text: usageMarkdown}},
-		}, nil
+	}, func(context.Context) (any, error) {
+		return mcptool.Text(usageMarkdown), nil
 	})
 }

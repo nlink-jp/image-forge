@@ -3,11 +3,13 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/job"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 )
@@ -29,8 +31,8 @@ type UpscaleResult struct {
 	Outputs     []Output `json:"outputs"`
 }
 
-func registerUpscale(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+func registerUpscale(ms *mcptool.Server, d *Deps) error {
+	return mcptool.Add(ms, mcptool.Tool{
 		Name: "upscale",
 		Description: "Enqueue a standalone ESRGAN super-resolution job (upscale an existing image) and return a job_id " +
 			"immediately. The upscaled PNG is written to the workspace's output/ directory. Poll check_job for the " +
@@ -50,19 +52,15 @@ func registerUpscale(srv *mcpserver.Server, d *Deps) {
   },
   "additionalProperties": false
 }`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in upscaleArgs
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
+	}, func(ctx context.Context, in upscaleArgs) (any, error) {
 		if in.WorkspaceID == "" {
-			return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")
+			return nil, argErr("workspace_id", "workspace_id must not be empty")
 		}
 		if in.Input == "" {
-			return nil, toolerr.New(toolerr.CodeMissingArgument, "input is required")
+			return nil, argErr("input", "input must not be empty")
 		}
 		if d.Upscale == nil {
-			return nil, toolerr.New(toolerr.CodeNoRuntime, "upscaling is not available in this build")
+			return nil, mcptool.NewError(toolerr.CodeNoRuntime, "upscaling is not available in this build")
 		}
 
 		outputName := in.OutputName
@@ -70,7 +68,7 @@ func registerUpscale(srv *mcpserver.Server, d *Deps) {
 			outputName = "upscaled"
 		}
 		if strings.ContainsAny(outputName, `/\`) || strings.Contains(outputName, "..") {
-			return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "output_name must be a plain file name, got %q", in.OutputName)
+			return nil, argErr("output_name", fmt.Sprintf("output_name must be a plain file name, got %q", in.OutputName))
 		}
 
 		workDir, err := d.WorkDir.Resolve(ctx, in.WorkDir)
@@ -93,7 +91,7 @@ func registerUpscale(srv *mcpserver.Server, d *Deps) {
 		}
 		wsID := in.WorkspaceID
 		model := in.Model
-		jobID := d.Jobs.Submit(func(ctx context.Context, report func(job.Progress)) (any, error) {
+		jobID, err := d.Jobs.Submit("upscale", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
 			// Engine writes with plain os.Create (outside os.Root); render to a temp
 			// name inside the workspace, then re-materialize it atomically via os.Root.
 			tmpRel := filepath.Join(workspace.DirOutput, outputName+".tmp.png")
@@ -113,14 +111,14 @@ func registerUpscale(srv *mcpserver.Server, d *Deps) {
 				Model:  model,
 				Scale:  scale,
 			}, func(f float64, msg string) {
-				report(job.Progress{Fraction: f, Message: msg})
+				report(Progress{Fraction: f, Message: msg})
 			})
 			if uerr != nil {
 				return nil, mapRenderErr(uerr)
 			}
 			data, err := ws.ReadFile(tmpRel)
 			if err != nil {
-				return nil, toolerr.Newf(toolerr.CodeRenderFailed, "read upscaled image: %v", err)
+				return nil, mcptool.Errorf(toolerr.CodeRenderFailed, "read upscaled image: %v", err)
 			}
 			if err := ws.WriteFileAtomic(finalRel, data); err != nil {
 				return nil, err
@@ -135,6 +133,9 @@ func registerUpscale(srv *mcpserver.Server, d *Deps) {
 				}},
 			}, nil
 		})
-		return map[string]any{"job_id": jobID, "state": job.StateQueued}, nil
+		if err != nil {
+			return nil, submitError(err)
+		}
+		return map[string]any{"job_id": jobID, "state": string(job.Queued)}, nil
 	})
 }

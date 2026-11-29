@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
 )
 
 // plantEngineTmpLink prepares a workspace whose engine temp output name is a
@@ -51,7 +49,7 @@ func TestGenerateDoesNotWriteThroughPlantedTmpLink(t *testing.T) {
 	})
 	if err == nil {
 		st := h.pollDone(out.(map[string]any)["job_id"].(string))
-		if st.State == job.StateError {
+		if st.State == "failed" {
 			t.Logf("job refused (acceptable): %v", st.Error)
 		}
 	} else {
@@ -77,7 +75,7 @@ func TestUpscaleDoesNotWriteThroughPlantedTmpLink(t *testing.T) {
 	})
 	if err == nil {
 		st := h.pollDone(out.(map[string]any)["job_id"].(string))
-		if st.State == job.StateError {
+		if st.State == "failed" {
 			t.Logf("job refused (acceptable): %v", st.Error)
 		}
 	} else {

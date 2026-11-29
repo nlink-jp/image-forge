@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
 	"github.com/nlink-jp/image-forge/internal/mcp/tools"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 	"github.com/nlink-jp/image-forge/internal/store"
 )
 
@@ -45,7 +48,7 @@ func write(t *testing.T, p string) {
 
 func wantRefused(t *testing.T, name string, err error) {
 	t.Helper()
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodePathNotAllowed {
 		t.Errorf("%s: err = %v, want %s", name, err, toolerr.CodePathNotAllowed)
 	}
@@ -139,7 +142,7 @@ func TestTheMCPGuardsAreWiredAsTheServerUsesThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	wd, ws, reads := mcpGuards()
-	var te *toolerr.Error
+	var te *mcptool.Error
 	for name, dir := range map[string]string{"data": data, "models": models, "config": cfgDir} {
 		if _, err := wd.Validate(dir); !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 			t.Errorf("Validate(%s directory) = %v, want %s", name, err, toolerr.CodeWorkDirDenied)
@@ -150,7 +153,7 @@ func TestTheMCPGuardsAreWiredAsTheServerUsesThem(t *testing.T) {
 		t.Errorf("EnsureUnder(~/.config, gh) = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}
 	lora := filepath.Join(models, "style.safetensors")
-	if why := reads.LocalPath(lora, lora); why != "" {
+	if _, why := reads.LocalPath(lora, lora); why != "" {
 		t.Errorf("a LoRA in the models directory was refused: %s", why)
 	}
 }
@@ -244,5 +247,18 @@ func TestARelativeOrSourceCheckoutConfigProtectsOnlyTheFile(t *testing.T) {
 	}
 	if _, err := wd.Validate(checkout); err != nil {
 		t.Errorf("the checkout holding the config file was refused as a work_dir: %v", err)
+	}
+}
+
+// work_dir_required carries this server's sentence, word for word as before
+// the migration, through the resolver the server wires (ADR-0013).
+func TestTheWiredResolverSaysWhyWorkDirIsRequired(t *testing.T) {
+	wd, _, _ := mcpGuards()
+	_, err := wd.Resolve(context.Background(), "")
+	want := "work_dir is required: pass the absolute path of a directory you can read back " +
+		"(your session or working directory). Results come back as paths, and a path you cannot open is worth nothing."
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirRequired || te.Message != want {
+		t.Errorf("err = %v\nwant %s: %s", err, toolerr.CodeWorkDirRequired, want)
 	}
 }

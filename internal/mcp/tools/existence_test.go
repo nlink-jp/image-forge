@@ -1,21 +1,19 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcp/client"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
-	"github.com/nlink-jp/image-forge/internal/mcp/transport"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 )
 
@@ -53,11 +51,11 @@ func TestExistenceIsNotRevealed(t *testing.T) {
 			delete(args, "prompt")
 		}
 		raw, _ := json.Marshal(args)
-		_, err := srv.Call(context.Background(), tool, raw)
+		_, err := callOn(t, srv, tool, raw, nil)
 		if err == nil {
 			return "accepted"
 		}
-		var te *toolerr.Error
+		var te *mcptool.Error
 		if !errors.As(err, &te) {
 			return "untyped: " + err.Error()
 		}
@@ -95,20 +93,17 @@ func TestExistenceIsNotRevealed(t *testing.T) {
 }
 
 // serverWithDir is newHarness's server with this server's own directory at dir.
-func serverWithDir(t *testing.T, dir string) *mcpserver.Server {
+func serverWithDir(t *testing.T, dir string) *client.Client {
 	t.Helper()
-	resolver := workdir.NewResolver(dir)
-	srv := mcpserver.New("image-forge-mcp", "test",
-		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
-	Register(srv, &Deps{
+	resolver := testResolver(dir)
+	_, cl := serveTools(t, &Deps{
 		WS:         workspace.NewManager(resolver.CheckBeneath),
 		WorkDir:    resolver,
 		Render:     &fakeRenderer{seed: 1},
 		Upscale:    &fakeUpscaler{},
 		ListModels: func(scope string) (any, error) { return map[string]any{"scope": scope}, nil },
-		Jobs:       job.NewManager(context.Background()),
 	})
-	return srv
+	return cl
 }
 
 func realDir(t *testing.T, d string) string {

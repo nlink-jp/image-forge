@@ -341,6 +341,14 @@ stop it cleanly, cancelling the jobs in flight. Requests piped in are all
 answered before the server exits at end of input.
 ([ADR-0012](docs/en/adr/0012-mcp-through-nlink-jp-mcp.md))
 
+The tool conventions come from [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool):
+arguments are decoded before a tool runs (names match exactly, case included),
+and an argument error is `invalid_arguments` — `missing_argument` for one left
+out — naming the argument in `details.argument`. `check_job` reports `queued`,
+`running`, `done`, `failed` or `cancelled`; with 128 jobs queued or running,
+`generate` and `upscale` answer `too_many_jobs`.
+([ADR-0013](docs/en/adr/0013-tool-conventions-through-mcptool.md))
+
 ## Models & content rating
 
 The curated catalog tags each entry with `content_rating`

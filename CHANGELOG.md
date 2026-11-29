@@ -6,6 +6,50 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0013, organization ADR-031): `mcpserver`,
+  `transport`, `workdir`, `job`, the argument decoder and the stdout redirect
+  are gone, and `toolerr` keeps only its codes. What a client sees:
+  - **`check_job`'s states are `queued`, `running`, `done`, `failed` and
+    `cancelled`**: a failed job was `error`, and one the server cancelled as
+    it stopped was `error` with `render_failed`; its `error` field keeps the
+    same sentence. The tool's description says so.
+  - **With 128 jobs queued or running, `generate` and `upscale` are refused
+    as `too_many_jobs`**; with one running and 128 queued, the next used to
+    wait. While the server stops they are `shutting_down`. Both are in the
+    manual.
+  - **`list_models`' unknown `scope` is `invalid_arguments`** naming `scope`,
+    in place of `invalid_scope`; its failures unrelated to the arguments (no
+    listing in this build, an unreadable model registry) are
+    `internal_error`, where they were `invalid_arguments`.
+  - An argument in another case is refused (`Prompt` used to pass as
+    `prompt`), and so are the retired work-directory spellings
+    (`workspace_root` and the like), as unknown arguments rather than
+    `work_dir_required` with a pointer to `work_dir`.
+  - An unknown or wrong-typed argument is worded `unknown argument "…"` /
+    `argument "…" must be …` (was `invalid arguments: json: unknown field
+    "…"`), with the argument in `details.argument`; the code is still
+    `invalid_arguments`. A required argument left out is `missing_argument`
+    with `details.argument`; an empty `workspace_id`, `prompt`, `input` or
+    `job_id` is `invalid_arguments` naming it.
+  - `<`, `>` and `&` arrive unescaped (a prompt's `&` no longer arrives as
+    `\u0026`). The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+
+### Fixed
+
+- A panic in a render job ended the server; it now fails that job.
+- After a shutdown's cancellation, queued jobs stayed `queued`; a `generate`
+  or `upscale` after stopping returned a `job_id` whose job stayed queued
+  (and waited for ever with the queue full); a job that never ran was
+  recorded as cancelled while it ran. All closed by mcptool/job.
+- The `get_usage` manual had no row for `workspace_failed`, which clients do
+  receive; it has one now, and a test holds the table to every code the
+  server returns.
+
 ## [0.32.0] - 2026-11-28
 
 ### Added

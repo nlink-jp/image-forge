@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
 	"github.com/nlink-jp/image-forge/internal/mcp/tools"
 	"github.com/nlink-jp/image-forge/internal/store"
@@ -48,7 +50,7 @@ func TestModelPathExistenceIsNotRevealed(t *testing.T) {
 		default:
 			err = mcpReadRefused(reads, none, nil, "", p)
 		}
-		var te *toolerr.Error
+		var te *mcptool.Error
 		if !errors.As(err, &te) {
 			return fmt.Sprint(err)
 		}
@@ -101,7 +103,7 @@ func TestTheRendererAnswersModelPathsAlike(t *testing.T) {
 			req.HiresModel = p
 		}
 		_, err := r.Render(context.Background(), req, nil)
-		var te *toolerr.Error
+		var te *mcptool.Error
 		if !errors.As(err, &te) {
 			return fmt.Sprint(err)
 		}

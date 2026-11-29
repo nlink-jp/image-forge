@@ -119,13 +119,16 @@ Required: `workspace_id`, `input`.
 ## Job lifecycle (async)
 
 1. `generate` / `upscale` → `{job_id, state:"queued"}`. Jobs are **serialized**
-   (one at a time) — the engine is not concurrent-safe, so calls queue.
-2. `check_job {job_id}` → `state` is `queued` | `running` | `done` | `error`,
-   with `progress` (`fraction` 0..1, `message`).
+   (one at a time) — the engine is not concurrent-safe, so calls queue. With
+   128 queued or running, the next is refused as `too_many_jobs`.
+2. `check_job {job_id}` → `state` is `queued` | `running` | `done` | `failed`
+   | `cancelled`, with `progress` (`fraction` 0..1, `message`). `cancelled` is
+   a job the server stopped as it shut down.
 3. On `done`: `result.outputs` is a list of
    `{path (workspace-relative), abs_path (absolute), seed}`. Show `abs_path` to
    the user; reuse `path` for a follow-up img2img in the same workspace.
-4. On `error`: `error` is a structured `{code, message, details}` — see below.
+4. On `failed` (or `cancelled`): `error` is a structured `{code, message,
+   details}` — see below.
 
 Jobs are in-memory only. After a server restart `check_job` returns
 `job_not_found`; just re-submit `generate` (it re-renders from the same
@@ -141,12 +144,16 @@ workspace).
 | input_not_found | place the referenced init/mask image in the workspace, then retry |
 | path_not_allowed | use workspace-relative input paths; symlinks out of the workspace are rejected, as is a workspace directory that is itself a symlink, and an input that is a `.env`, lies in this server's own directories or is where a link directly inside a credential directory points (whether or not it exists); a LoRA / ControlNet / hires model path in a credential or agent-control location, this server's config file or directory, or a `.env` file is refused too |
 | work_dir_required | no `work_dir` argument and no `_meta` hint — pass the absolute path of a directory you can read back |
-| work_dir_invalid | not absolute, started with `~`, or contained `..` |
+| work_dir_invalid | not absolute, started with `~`, or contained `..` — or the `_meta` work directory hint is not a string |
 | work_dir_not_found | not there, or not a directory — it is yours, so this is a typo; the server does not create it |
 | work_dir_not_writable | the server cannot write there |
 | work_dir_denied | a system location, your home directory itself, a credential or agent-control location (or where a link directly inside one points), this server's own data, models or config directory — under any spelling — or the home directory cannot be determined; for `work_dir`, and for the workspace directory `<work_dir>/<workspace_id>` it would use. `details.reason` says which: `system_dir`, `home_dir`, `sensitive_path`, `server_dir`, `home_unknown`, `unconfigured`, `unresolvable_path` |
 | invalid_workspace_id | match [a-zA-Z0-9_-]{1,64} |
-| invalid_arguments | fix the flagged argument (e.g. output_name must be a plain file name; mask requires init) |
-| invalid_scope | list_models scope must be installed|catalog|all |
+| workspace_failed | the workspace could not be created or read; check the work directory exists and is writable |
+| missing_argument | a required argument was absent or `null`; `details.argument` names it — supply it |
+| invalid_arguments | fix the argument `details.argument` names: an unknown one (names match exactly, case included), a wrong type, an empty `workspace_id` / `prompt` / `input` / `job_id`, an `output_name` that is not a plain file name, `mask` without `init`, `control` without `control_net`, or a `list_models` scope other than installed|catalog|all |
 | render_failed | inspect the message; a bad init/mask image or bad parameter → fix it and retry |
 | job_not_found | the server restarted (async jobs are in-memory); re-submit generate |
+| too_many_jobs | 128 jobs are already queued or running; wait for some to finish (`check_job`), then submit again |
+| shutting_down | the server is stopping and takes no new job; start it again, then submit |
+| internal_error | a failure of this server's own (e.g. list_models could not read the model registry); report it |

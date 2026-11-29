@@ -7,22 +7,21 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nlink-jp/pathguard"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/serve"
+	"github.com/nlink-jp/mcptool/workdir"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/image-forge/internal/config"
 	"github.com/nlink-jp/image-forge/internal/engine"
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
 	"github.com/nlink-jp/image-forge/internal/mcp/tools"
-	"github.com/nlink-jp/image-forge/internal/mcp/transport"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 	"github.com/nlink-jp/image-forge/internal/store"
 )
@@ -59,78 +58,67 @@ func runMCP(args []string) error {
 		return fmt.Errorf("mcp: config: %w", err)
 	}
 
-	// SIGINT/SIGTERM (and stdin EOF) shut the server down; canceling ctx aborts
-	// an in-flight render and stops the job worker.
-	ctx, stop := notifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	re := NewResidentEngine()
-
-	// Jobs run under a ctx of their own beneath the server's. Once Serve
-	// returns they are cancelled and drained before the engine a running
-	// render is still using is freed (finishMCP).
-	jobCtx, cancelJobs := context.WithCancel(ctx)
-	jobs := job.NewManager(jobCtx)
-
-	srv := mcpserver.New("image-forge-mcp", mcpVersion,
-		transport.NewStdioTransport(mcpStdin, mcpOut), logger)
-	srv.SetInstructions(tools.Instructions)
+	jobs := tools.NewJobs()
+	srv, err := mcptool.New(mcptool.Info{Name: "image-forge-mcp", Version: mcpVersion, Instructions: tools.Instructions},
+		mcptool.Options{Logger: logger})
+	if err != nil {
+		return err
+	}
 	workDir, workspaces, reads := mcpGuards()
-	tools.Register(srv, &tools.Deps{
+	if err := tools.Register(srv, &tools.Deps{
 		DefaultModel: conf.DefaultModel,
 		WS:           workspaces,
 		WorkDir:      workDir,
 		Render:       &residentRenderer{re: re, reads: reads},
 		Upscale:      &engineUpscaler{},
 		ListModels:   func(scope string) (any, error) { return ListModels(scope) },
-		// Wire the server's SIGINT/SIGTERM-cancellable ctx so shutdown stops the
-		// worker and drops queued jobs (rather than the Background() default).
-		Jobs:   jobs,
-		Logger: logger,
-	})
+		Jobs:         jobs,
+		Logger:       logger,
+	}); err != nil {
+		return err
+	}
 
 	logger.Info("image-forge mcp server ready",
 		"default_model", conf.DefaultModel, "engine", engine.Info())
-	// Serve returns nil for EOF and for a signal's cancellation.
-	return finishMCP(srv.Serve(ctx), cancelJobs, jobs, re.Close, logger)
+	// serve.Run cancels the server's ctx on SIGINT and SIGTERM (and ends at
+	// stdin EOF), then stops the jobs and waits up to jobDrain for a running
+	// render to unwind. The engine is freed only when they stopped in time:
+	// a render that did not may still be inside generate_image (model loading
+	// cannot be interrupted), so the engine is then left to the process's exit
+	// rather than freed under it (ADR-0013).
+	return serve.Run(context.Background(), srv, serve.Options{
+		Stdin:        mcpStdin,
+		Stdout:       mcpOut,
+		Background:   []serve.Background{jobs},
+		DrainTimeout: jobDrain,
+		AfterDrain:   afterDrain(re.Close, logger),
+		Logger:       logger,
+	})
 }
 
-// finishMCP ends the server once Serve has returned: it cancels and drains
-// the jobs, then frees the engine — but only once no render can still be
-// using it. When the drain times out, a render may still be inside
-// generate_image (model loading cannot be interrupted), so the engine is left
-// to the process's exit rather than freed under it.
-func finishMCP(serveErr error, cancelJobs context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, closeEngine func(), logger *slog.Logger) error {
-	if drainJobs(cancelJobs, jobs, logger) {
-		closeEngine()
+// afterDrain frees the engine once the jobs stopped in time, and otherwise
+// says why it is left to the process's exit.
+func afterDrain(closeEngine func(), logger *slog.Logger) func(drained bool) {
+	return func(drained bool) {
+		if drained {
+			closeEngine()
+			return
+		}
+		logger.Warn("a cancelled job did not finish within the drain bound; the engine is left to the process's exit", "bound", jobDrain)
 	}
-	return serveErr
 }
 
 // jobDrain bounds how long the server waits, on its way out, for a cancelled
 // job to finish its own cleanup.
 const jobDrain = 30 * time.Second
 
-// drainJobs cancels the jobs and waits for the one running to unwind, so it
-// finishes its cleanup before the process exits or what it uses is freed. It
-// reports whether the job did; when not, the engine must not be freed. A
-// client that closed stdin can no longer collect a job's result, so EOF
-// cancels them as a signal does.
-func drainJobs(cancel context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, logger *slog.Logger) bool {
-	cancel()
-	if !jobs.Wait(jobDrain) {
-		logger.Warn("a cancelled job did not finish within the drain bound; the engine is left to the process's exit", "bound", jobDrain)
-		return false
-	}
-	return true
-}
-
-// notifyContext is signal.NotifyContext, mcpStdin the process's stdin and
-// mcpClaim the stdout isolation; tests stand in for them.
+// mcpStdin is the process's stdin and mcpClaim the stdout isolation
+// (mcptool's serve.GuardStdout); tests stand in for them, and for the signal
+// through serve.NotifyContext.
 var (
-	notifyContext           = signal.NotifyContext
-	mcpStdin      io.Reader = os.Stdin
-	mcpClaim                = redirectStdoutToStderr
+	mcpStdin io.Reader = os.Stdin
+	mcpClaim           = serve.GuardStdout
 )
 
 // residentRenderer adapts the shared cli.ResidentEngine to the tools.Renderer
@@ -159,9 +147,13 @@ func mcpGuards() (workdir.Resolver, *workspace.Manager, workdir.Resolver) {
 		pathguard.ServerDir(store.Home(), ""),
 		pathguard.ServerDir(store.ModelsDir(), ""),
 	}, cfg...)
-	wd := workdir.NewResolverFor(server...)
-	return wd, workspace.NewManager(wd.CheckBeneath), workdir.NewResolverFor(cfg...)
+	wd := workdir.New(pgwd.Options{Protected: server, RequiredHint: requiredHint})
+	return wd, workspace.NewManager(wd.CheckBeneath), workdir.New(pgwd.Options{Protected: cfg, RequiredHint: requiredHint})
 }
+
+// requiredHint is this server's sentence for work_dir_required: why the
+// directory has to be one the caller can read back.
+const requiredHint = "Results come back as paths, and a path you cannot open is worth nothing."
 
 // configPlaces are this server's configuration: the file config.Path() names
 // and the legacy file in the data directory, either of which may hold hf_token
@@ -197,7 +189,7 @@ func (a *residentRenderer) Render(ctx context.Context, req tools.RenderRequest, 
 	// tell a caller whether a credential file exists.
 	reg, err := store.Load()
 	if err != nil {
-		return 0, toolerr.Newf(toolerr.CodeRenderFailed, "load registry: %v", err)
+		return 0, mcptool.Errorf(toolerr.CodeRenderFailed, "load registry: %v", err)
 	}
 	installed := func(n string) bool { _, ok := reg.Get(n); return ok }
 	if err := mcpReadRefused(a.reads, installed, req.LoRAs, req.ControlNet, req.HiresModel); err != nil {
@@ -207,7 +199,7 @@ func (a *residentRenderer) Render(ctx context.Context, req tools.RenderRequest, 
 	// hires_model may be an installed upscaler name; resolve it to a path.
 	hiresModel, err := resolveHiresModel(req.HiresModel)
 	if err != nil {
-		return 0, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", err)
+		return 0, mcptool.Errorf(toolerr.CodeInvalidArguments, "%v", err)
 	}
 
 	rr := RenderRequest{
@@ -269,8 +261,8 @@ func mcpReadRefused(reads workdir.Resolver, installed func(string) bool, loras [
 		if ref == "" || installed(ref) {
 			continue
 		}
-		if why := reads.LocalPath(ref, ref); why != "" {
-			return toolerr.Newf(toolerr.CodePathNotAllowed, "%q is refused: %s", ref, why)
+		if _, why := reads.LocalPath(ref, ref); why != "" {
+			return mcptool.Errorf(toolerr.CodePathNotAllowed, "%q is refused: %s", ref, why)
 		}
 	}
 	return nil
@@ -325,16 +317,16 @@ func (u *engineUpscaler) Upscale(ctx context.Context, req tools.UpscaleRequest, 
 func resolveMCPUpscaler(name string) (string, error) {
 	reg, err := store.Load()
 	if err != nil {
-		return "", toolerr.Newf(toolerr.CodeRenderFailed, "load registry: %v", err)
+		return "", mcptool.Errorf(toolerr.CodeRenderFailed, "load registry: %v", err)
 	}
 	if name != "" {
 		im, ok := reg.Get(name)
 		if !ok {
-			return "", toolerr.Newf(toolerr.CodeModelNotFound,
+			return "", mcptool.Errorf(toolerr.CodeModelNotFound,
 				"upscaler %q is not installed — the user pulls it with `image-forge models pull %s`", name, name)
 		}
 		if !im.IsUpscaler() {
-			return "", toolerr.Newf(toolerr.CodeInvalidArguments, "model %q is a diffusion model, not an upscaler", name)
+			return "", mcptool.Errorf(toolerr.CodeInvalidArguments, "model %q is a diffusion model, not an upscaler", name)
 		}
 		return im.Path, nil
 	}
@@ -346,32 +338,14 @@ func resolveMCPUpscaler(name string) (string, error) {
 	}
 	switch len(found) {
 	case 0:
-		return "", toolerr.New(toolerr.CodeModelRequired,
+		return "", mcptool.NewError(toolerr.CodeModelRequired,
 			"no upscaler installed — the user pulls one with `image-forge models pull realesrgan-x4plus`, then pass its name as \"model\"")
 	case 1:
 		return found[0].Path, nil
 	default:
-		return "", toolerr.New(toolerr.CodeModelRequired,
+		return "", mcptool.NewError(toolerr.CodeModelRequired,
 			"multiple upscalers installed — pass one as \"model\" (call list_models scope=installed)")
 	}
-}
-
-// redirectStdoutToStderr duplicates the current stdout into a private *os.File
-// (returned, for the MCP transport) and then repoints fd 1 at stderr. After
-// this, anything the embedded C engine (or stray Go code) writes to stdout goes
-// to stderr, keeping the returned handle — the only writer of the JSON-RPC
-// stream — pristine. darwin/arm64 only (image-forge's sole target), where
-// syscall.Dup/Dup2 exist.
-func redirectStdoutToStderr() (*os.File, error) {
-	saved, err := syscall.Dup(int(os.Stdout.Fd()))
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Dup2(int(os.Stderr.Fd()), int(os.Stdout.Fd())); err != nil {
-		_ = syscall.Close(saved)
-		return nil, err
-	}
-	return os.NewFile(uintptr(saved), "mcp-stdout"), nil
 }
 
 // ensureInstalled returns model_not_found when the named model is not in the
@@ -383,10 +357,10 @@ func ensureInstalled(name string) error {
 	}
 	reg, err := store.Load()
 	if err != nil {
-		return toolerr.Newf(toolerr.CodeRenderFailed, "load registry: %v", err)
+		return mcptool.Errorf(toolerr.CodeRenderFailed, "load registry: %v", err)
 	}
 	if _, ok := reg.Get(name); !ok {
-		return toolerr.Newf(toolerr.CodeModelNotFound,
+		return mcptool.Errorf(toolerr.CodeModelNotFound,
 			"model %q is not installed — call list_models (scope=installed); the user pulls catalog models with `image-forge models pull %s`", name, name)
 	}
 	return nil

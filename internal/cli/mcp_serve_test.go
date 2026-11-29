@@ -2,17 +2,25 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nlink-jp/mcp"
 	"github.com/nlink-jp/mcp/client"
+
+	"github.com/nlink-jp/mcptool/serve"
 
 	"github.com/nlink-jp/image-forge/internal/mcp/tools"
 )
@@ -50,10 +58,10 @@ func TestASignalEndsTheMCPServer(t *testing.T) {
 	inR, inW := io.Pipe()
 	defer func() { _ = inW.Close() }()
 	isolateMCP(t, inR)
-	orig := notifyContext
-	t.Cleanup(func() { notifyContext = orig })
+	orig := serve.NotifyContext
+	t.Cleanup(func() { serve.NotifyContext = orig })
 	var registered []os.Signal
-	notifyContext = func(parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
+	serve.NotifyContext = func(parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
 		registered = sigs
 		ctx, cancel := context.WithCancel(parent)
 		go func() { time.Sleep(100 * time.Millisecond); cancel() }() // the signal arrives
@@ -112,52 +120,74 @@ func TestMCPOpensWithTheModuleClient(t *testing.T) {
 	}
 }
 
-// fakeJobs records the order of the cancellation and the wait.
-type fakeJobs struct {
-	cancelled         bool
-	waitedAfterCancel bool
-	unwinds           bool // what Wait reports
-}
-
-func (f *fakeJobs) Wait(time.Duration) bool { f.waitedAfterCancel = f.cancelled; return f.unwinds }
-
-// On its way out the server cancels the jobs and then waits for them, so a
-// cancelled job's cleanup runs before the process exits or what it uses is
-// freed.
-func TestDrainJobsCancelsThenWaits(t *testing.T) {
-	f := &fakeJobs{unwinds: true}
-	if !drainJobs(func() { f.cancelled = true }, f, slog.New(slog.NewTextHandler(io.Discard, nil))) {
-		t.Error("a drain whose job unwound reported otherwise")
-	}
-	if !f.cancelled || !f.waitedAfterCancel {
-		t.Errorf("cancelled %v, waited after the cancellation %v", f.cancelled, f.waitedAfterCancel)
-	}
-}
-
-// A drain that times out says so, and runMCP then leaves the engine to the
-// process's exit instead of freeing it under a render still inside it.
-func TestADrainThatTimesOutReportsIt(t *testing.T) {
-	if drainJobs(func() {}, &fakeJobs{unwinds: false}, slog.New(slog.NewTextHandler(io.Discard, nil))) {
-		t.Error("a drain whose job did not unwind reported it did")
-	}
-}
-
 // The engine is freed after the jobs drained, and not at all when the drain
-// timed out: a render still inside it would use freed memory.
-func TestFinishMCPFreesTheEngineOnlyAfterADrain(t *testing.T) {
+// timed out: a render still inside it would use freed memory. serve.Run calls
+// afterDrain once the wait is over (mcptool tests the order).
+func TestTheEngineIsFreedOnlyAfterADrain(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	for _, unwinds := range []bool{true, false} {
-		f := &fakeJobs{unwinds: unwinds}
-		closed, closedAfterWait := false, false
-		closeEngine := func() { closed = true; closedAfterWait = f.waitedAfterCancel }
-		if err := finishMCP(nil, func() { f.cancelled = true }, f, closeEngine, logger); err != nil {
-			t.Fatal(err)
+	for _, drained := range []bool{true, false} {
+		closed := false
+		afterDrain(func() { closed = true }, logger)(drained)
+		if closed != drained {
+			t.Errorf("drained %v: the engine closed %v", drained, closed)
 		}
-		if unwinds && (!closed || !closedAfterWait) {
-			t.Errorf("drained: closed %v, after the wait %v; want closed after the drain", closed, closedAfterWait)
+	}
+}
+
+// runMCP hands the jobs to serve.Run as background work, drained for
+// jobDrain (30 s), and the engine to afterDrain.
+func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
+	if jobDrain != 30*time.Second {
+		t.Errorf("jobDrain = %v, want 30s", jobDrain)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "mcp.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var background, drain, after bool
+	ast.Inspect(file, func(n ast.Node) bool {
+		kv, ok := n.(*ast.KeyValueExpr)
+		if !ok {
+			return true
 		}
-		if !unwinds && closed {
-			t.Error("the drain timed out and the engine was freed anyway")
+		k, _ := kv.Key.(*ast.Ident)
+		switch {
+		case k != nil && k.Name == "Background":
+			lit, _ := kv.Value.(*ast.CompositeLit)
+			for _, e := range lit.Elts {
+				if id, ok := e.(*ast.Ident); ok && id.Name == "jobs" {
+					background = true
+				}
+			}
+		case k != nil && k.Name == "DrainTimeout":
+			id, ok := kv.Value.(*ast.Ident)
+			drain = ok && id.Name == "jobDrain"
+		case k != nil && k.Name == "AfterDrain":
+			call, ok := kv.Value.(*ast.CallExpr)
+			fn, _ := call.Fun.(*ast.Ident)
+			after = ok && fn != nil && fn.Name == "afterDrain"
 		}
+		return true
+	})
+	if !background || !drain || !after {
+		t.Errorf("serve.Options: the jobs as Background %v, DrainTimeout jobDrain %v, AfterDrain afterDrain %v", background, drain, after)
+	}
+}
+
+// A failure to guard stdout says what failed.
+func TestAFailedStdoutGuardSaysWhat(t *testing.T) {
+	orig := mcpClaim
+	t.Cleanup(func() { mcpClaim = orig })
+	mcpClaim = func() (*os.File, error) { return nil, errors.New("bad file descriptor") }
+	if err := runMCP(nil); err == nil || !strings.Contains(err.Error(), "mcp: isolate stdout: bad file descriptor") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// The stdout claim is mcptool's serve.GuardStdout: it points fd 1 itself at
+// stderr, which mcptool tests in a child process.
+func TestTheStdoutClaimIsMcptoolsGuard(t *testing.T) {
+	if reflect.ValueOf(mcpClaim).Pointer() != reflect.ValueOf(serve.GuardStdout).Pointer() {
+		t.Error("mcpClaim is not serve.GuardStdout")
 	}
 }

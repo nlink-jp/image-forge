@@ -4,18 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nlink-jp/image-forge/internal/mcp/job"
-	"github.com/nlink-jp/image-forge/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool/job"
+	"github.com/nlink-jp/mcptool/tooltest"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
-	"github.com/nlink-jp/image-forge/internal/mcp/transport"
-	"github.com/nlink-jp/image-forge/internal/mcp/workdir"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 )
 
@@ -71,30 +75,32 @@ func (f *fakeUpscaler) Upscale(ctx context.Context, req UpscaleRequest, report f
 
 type harness struct {
 	t    *testing.T
-	srv  *mcpserver.Server
+	ms   *mcptool.Server
+	cl   *client.Client
 	def  *workspace.Manager
 	rend *fakeRenderer
 	ups  *fakeUpscaler
-	// jobs and cancelJobs are the job manager and its ctx's cancel, as the
-	// server holds them.
-	jobs       *job.Manager
-	cancelJobs context.CancelFunc
+	// jobs is the job manager, as the server holds it; Stop is what the
+	// server does on its way out.
+	jobs *job.Manager[Progress]
 }
 
 func newHarness(t *testing.T, rend *fakeRenderer) *harness {
+	t.Helper()
+	return newHarnessWith(t, rend, nil)
+}
+
+// newHarnessWith is newHarness with the deps changed by edit before the
+// server is built (a server is served once).
+func newHarnessWith(t *testing.T, rend *fakeRenderer, edit func(*Deps)) *harness {
 	t.Helper()
 	if rend == nil {
 		rend = &fakeRenderer{seed: 12345}
 	}
 	ups := &fakeUpscaler{}
-	resolver := workdir.NewResolver(t.TempDir())
+	resolver := testResolver(t.TempDir())
 	def := workspace.NewManager(resolver.CheckBeneath)
-	srv := mcpserver.New("image-forge-mcp", "test",
-		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
-	jobCtx, cancelJobs := context.WithCancel(context.Background())
-	t.Cleanup(cancelJobs)
-	jobs := job.NewManager(jobCtx)
-	Register(srv, &Deps{
+	d := &Deps{
 		DefaultModel: "",
 		WS:           def,
 		WorkDir:      resolver,
@@ -103,9 +109,68 @@ func newHarness(t *testing.T, rend *fakeRenderer) *harness {
 		ListModels: func(scope string) (any, error) {
 			return map[string]any{"scope": scope}, nil
 		},
-		Jobs: jobs,
-	})
-	return &harness{t: t, srv: srv, def: def, rend: rend, ups: ups, jobs: jobs, cancelJobs: cancelJobs}
+		Jobs: NewJobs(),
+	}
+	if edit != nil {
+		edit(d)
+	}
+	ms, cl := serveTools(t, d)
+	return &harness{t: t, ms: ms, cl: cl, def: d.WS, rend: rend, ups: ups, jobs: d.Jobs}
+}
+
+// testResolver protects dir as the server's own directory.
+func testResolver(dir string) workdir.Resolver {
+	return workdir.New(pgwd.Options{Protected: []pathguard.Place{pathguard.ServerDir(dir, "")}})
+}
+
+// serveTools registers every tool over d and opens the server with a client.
+func serveTools(t *testing.T, d *Deps) (*mcptool.Server, *client.Client) {
+	t.Helper()
+	if d.Jobs == nil {
+		d.Jobs = NewJobs()
+	}
+	t.Cleanup(d.Jobs.Stop)
+	ms := buildServer(t, d)
+	return ms, tooltest.Open(t, func(testing.TB) *mcptool.Server { return ms })
+}
+
+// buildServer registers every tool over d. A server is served once, so each
+// open builds its own.
+func buildServer(t testing.TB, d *Deps) *mcptool.Server {
+	t.Helper()
+	ms, err := mcptool.New(mcptool.Info{Name: "image-forge-mcp", Version: "test", Instructions: Instructions}, mcptool.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Register(ms, d); err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+// callOn calls the tool through the protocol. It returns the answer's JSON
+// value (or its text, when the answer is not JSON) or the structured tool
+// error.
+func callOn(t testing.TB, cl *client.Client, name string, raw json.RawMessage, meta map[string]any) (any, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := cl.CallTool(ctx, name, raw, meta)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if e, ok := tooltest.ToolError(res); ok {
+		return nil, e
+	}
+	var block struct{ Text string }
+	if len(res.Content) != 1 || json.Unmarshal(res.Content[0], &block) != nil {
+		t.Fatalf("%s: content %s", name, res.Content)
+	}
+	var v any
+	if json.Unmarshal([]byte(block.Text), &v) != nil {
+		return block.Text, nil
+	}
+	return v, nil
 }
 
 func (h *harness) call(name string, args map[string]any) (any, error) {
@@ -113,7 +178,7 @@ func (h *harness) call(name string, args map[string]any) (any, error) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return h.srv.Call(context.Background(), name, raw)
+	return callOn(h.t, h.cl, name, raw, nil)
 }
 
 // seedWorkspace prepares an agent-style workspace root.
@@ -132,21 +197,21 @@ func seedWorkspace(t *testing.T, wsID string) string {
 	return root
 }
 
-func (h *harness) pollDone(jobID string) job.Status {
+func (h *harness) pollDone(jobID string) Status {
 	h.t.Helper()
+	// check_job's answer, read in process so its result keeps its Go type.
 	for i := 0; i < 1000; i++ {
-		o, err := h.call("check_job", map[string]any{"job_id": jobID})
-		if err != nil {
-			h.t.Fatalf("check_job: %v", err)
+		snap, ok := h.jobs.Get(jobID)
+		if !ok {
+			h.t.Fatalf("check_job: job %s not found", jobID)
 		}
-		st := o.(job.Status)
-		if st.State == job.StateDone || st.State == job.StateError {
+		if st := statusOf(snap); st.State == "done" || st.State == "failed" || st.State == "cancelled" {
 			return st
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
 	h.t.Fatalf("job %s did not finish", jobID)
-	return job.Status{}
+	return Status{}
 }
 
 // A render the server cancelled on its way out places no image and leaves no
@@ -154,7 +219,7 @@ func (h *harness) pollDone(jobID string) job.Status {
 func TestACancelledRenderPlacesNothing(t *testing.T) {
 	rend := &fakeRenderer{seed: 9}
 	h := newHarness(t, rend)
-	rend.afterRender = h.cancelJobs
+	rend.afterRender = h.jobs.Stop
 	root := seedWorkspace(t, "proj")
 	if _, err := h.call("generate", map[string]any{
 		"workspace_id": "proj", "work_dir": root, "prompt": "a cat", "model": "sdxl",
@@ -184,7 +249,7 @@ func TestGenerateThenCheckJob(t *testing.T) {
 		t.Fatalf("generate: %v", err)
 	}
 	sub := out.(map[string]any)
-	if sub["state"] != job.StateQueued {
+	if sub["state"] != "queued" {
 		t.Fatalf("submit state: %+v", sub)
 	}
 	jobID, _ := sub["job_id"].(string)
@@ -193,7 +258,7 @@ func TestGenerateThenCheckJob(t *testing.T) {
 	}
 
 	st := h.pollDone(jobID)
-	if st.State != job.StateDone {
+	if st.State != "done" {
 		t.Fatalf("job not done: %+v (err=%v)", st, st.Error)
 	}
 	res := st.Result.(GenerateResult)
@@ -252,7 +317,7 @@ func TestGenerateModelRequired(t *testing.T) {
 		"work_dir":     root,
 		"prompt":       "x",
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeModelRequired {
 		t.Fatalf("want model_required, got %v", err)
 	}
@@ -260,32 +325,20 @@ func TestGenerateModelRequired(t *testing.T) {
 
 func TestGenerateDefaultModel(t *testing.T) {
 	// With a configured default model, no model arg is needed.
-	resolver := workdir.NewResolver(t.TempDir())
-	def := workspace.NewManager(resolver.CheckBeneath)
 	rend := &fakeRenderer{seed: 9}
-	srv := mcpserver.New("image-forge-mcp", "test",
-		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
-	Register(srv, &Deps{DefaultModel: "cfg-default", WS: def, WorkDir: resolver, Render: rend, Jobs: job.NewManager(context.Background())})
+	h := newHarnessWith(t, rend, func(d *Deps) { d.DefaultModel = "cfg-default" })
 	root := seedWorkspace(t, "proj")
-	raw, _ := json.Marshal(map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x"})
-	out, err := srv.Call(context.Background(), "generate", raw)
+	out, err := h.call("generate", map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x"})
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	jobID := out.(map[string]any)["job_id"].(string)
-	for i := 0; i < 1000; i++ {
-		s, _ := srv.Call(context.Background(), "check_job", mustJSON(t, map[string]any{"job_id": jobID}))
-		if st := s.(job.Status); st.State == job.StateDone {
-			if rend.lastReq.Model != "cfg-default" {
-				t.Errorf("model = %q, want cfg-default", rend.lastReq.Model)
-			}
-			return
-		} else if st.State == job.StateError {
-			t.Fatalf("errored: %v", st.Error)
-		}
-		time.Sleep(2 * time.Millisecond)
+	st := h.pollDone(out.(map[string]any)["job_id"].(string))
+	if st.State != "done" {
+		t.Fatalf("errored: %v", st.Error)
 	}
-	t.Fatal("did not finish")
+	if rend.lastReq.Model != "cfg-default" {
+		t.Errorf("model = %q, want cfg-default", rend.lastReq.Model)
+	}
 }
 
 func mustJSON(t *testing.T, v any) json.RawMessage {
@@ -299,7 +352,7 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 
 func TestGenerateRenderErrorSurfaced(t *testing.T) {
 	// A renderer that returns a structured error propagates its code to check_job.
-	h := newHarness(t, &fakeRenderer{failWith: toolerr.New(toolerr.CodeModelNotFound, "not installed")})
+	h := newHarness(t, &fakeRenderer{failWith: mcptool.NewError(toolerr.CodeModelNotFound, "not installed")})
 	root := seedWorkspace(t, "proj")
 	out, err := h.call("generate", map[string]any{
 		"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "ghost",
@@ -308,7 +361,7 @@ func TestGenerateRenderErrorSurfaced(t *testing.T) {
 		t.Fatalf("generate submit: %v", err)
 	}
 	st := h.pollDone(out.(map[string]any)["job_id"].(string))
-	if st.State != job.StateError || st.Error == nil || st.Error.Code != toolerr.CodeModelNotFound {
+	if st.State != "failed" || st.Error == nil || st.Error.Code != toolerr.CodeModelNotFound {
 		t.Fatalf("want error state model_not_found, got %+v", st)
 	}
 }
@@ -320,7 +373,7 @@ func TestGenerateMaskRequiresInit(t *testing.T) {
 		"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl",
 		"mask": "m.png",
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments {
 		t.Fatalf("want invalid_arguments, got %v", err)
 	}
@@ -333,7 +386,7 @@ func TestGenerateInitNotFound(t *testing.T) {
 		"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl",
 		"init": "missing.png",
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeInputNotFound {
 		t.Fatalf("want input_not_found, got %v", err)
 	}
@@ -365,7 +418,7 @@ func TestGenerateInvalidWorkspaceID(t *testing.T) {
 	_, err := h.call("generate", map[string]any{
 		"workspace_id": "bad id", "work_dir": seedWorkspace(t, "proj"), "prompt": "x", "model": "sdxl",
 	})
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidWorkspaceID, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidWorkspaceID, "")) {
 		t.Fatalf("want invalid_workspace_id, got %v", err)
 	}
 }
@@ -375,7 +428,7 @@ func TestGenerateUnknownArgRejected(t *testing.T) {
 	_, err := h.call("generate", map[string]any{
 		"workspace_id": "proj", "prompt": "x", "model": "sdxl", "bogus": 1,
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments {
 		t.Fatalf("want invalid_arguments for unknown field, got %v", err)
 	}
@@ -383,26 +436,31 @@ func TestGenerateUnknownArgRejected(t *testing.T) {
 
 func TestGenerateMissingArgs(t *testing.T) {
 	h := newHarness(t, nil)
-	if _, err := h.call("generate", map[string]any{"prompt": "x"}); !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
+	if _, err := h.call("generate", map[string]any{"prompt": "x"}); !errors.Is(err, mcptool.NewError(toolerr.CodeMissingArgument, "")) {
 		t.Fatalf("missing workspace_id: %v", err)
 	}
-	if _, err := h.call("generate", map[string]any{"workspace_id": "proj"}); !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
+	if _, err := h.call("generate", map[string]any{"workspace_id": "proj"}); !errors.Is(err, mcptool.NewError(toolerr.CodeMissingArgument, "")) {
 		t.Fatalf("missing prompt: %v", err)
 	}
 }
 
+// A job_id left out is missing_argument; an empty one is an argument error
+// naming it (ADR-0013).
 func TestCheckJobMissingArg(t *testing.T) {
 	h := newHarness(t, nil)
-	_, err := h.call("check_job", map[string]any{"job_id": ""})
-	if !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
-		t.Fatalf("want missing_argument, got %v", err)
+	var te *mcptool.Error
+	if _, err := h.call("check_job", map[string]any{}); !errors.As(err, &te) || te.Code != toolerr.CodeMissingArgument || te.Details["argument"] != "job_id" {
+		t.Errorf("left out: %v, want missing_argument naming job_id", err)
+	}
+	if _, err := h.call("check_job", map[string]any{"job_id": ""}); !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != "job_id" {
+		t.Errorf("empty: %v, want invalid_arguments naming job_id", err)
 	}
 }
 
 func TestCheckJobNotFound(t *testing.T) {
 	h := newHarness(t, nil)
 	_, err := h.call("check_job", map[string]any{"job_id": "job_deadbeef"})
-	if !errors.Is(err, toolerr.New(toolerr.CodeJobNotFound, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeJobNotFound, "")) {
 		t.Fatalf("want job_not_found, got %v", err)
 	}
 }
@@ -423,9 +481,9 @@ func TestListModelsScope(t *testing.T) {
 		}
 	}
 	_, err = h.call("list_models", map[string]any{"scope": "bogus"})
-	var te *toolerr.Error
-	if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidScope {
-		t.Fatalf("want invalid_scope, got %v", err)
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != "scope" {
+		t.Fatalf("want invalid_arguments naming scope, got %v", err)
 	}
 }
 
@@ -435,8 +493,7 @@ func TestGetUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get_usage: %v", err)
 	}
-	raw := out.(mcpserver.RawResult)
-	s := raw.Content[0].Text
+	s, _ := out.(string)
 	for _, want := range []string{"Workspace model", "Generate parameters", "Job lifecycle", "Error recovery"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("usage missing %q", want)
@@ -549,7 +606,7 @@ func TestGenerateControlRequiresControlNet(t *testing.T) {
 		"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sd15",
 		"control": "edge.png", // no control_net
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments {
 		t.Fatalf("want invalid_arguments (control requires control_net), got %v", err)
 	}
@@ -570,11 +627,11 @@ func TestUpscaleThenCheckJob(t *testing.T) {
 		t.Fatalf("upscale: %v", err)
 	}
 	sub := out.(map[string]any)
-	if sub["state"] != job.StateQueued {
+	if sub["state"] != "queued" {
 		t.Fatalf("submit state: %+v", sub)
 	}
 	st := h.pollDone(sub["job_id"].(string))
-	if st.State != job.StateDone {
+	if st.State != "done" {
 		t.Fatalf("job not done: %+v (err=%v)", st, st.Error)
 	}
 	res := st.Result.(UpscaleResult)
@@ -608,10 +665,10 @@ func TestUpscaleThenCheckJob(t *testing.T) {
 func TestUpscaleMissingArgs(t *testing.T) {
 	h := newHarness(t, nil)
 	root := seedWorkspace(t, "proj")
-	if _, err := h.call("upscale", map[string]any{"work_dir": root, "input": "in.png"}); !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
+	if _, err := h.call("upscale", map[string]any{"work_dir": root, "input": "in.png"}); !errors.Is(err, mcptool.NewError(toolerr.CodeMissingArgument, "")) {
 		t.Fatalf("missing workspace_id: %v", err)
 	}
-	if _, err := h.call("upscale", map[string]any{"workspace_id": "proj", "work_dir": root}); !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
+	if _, err := h.call("upscale", map[string]any{"workspace_id": "proj", "work_dir": root}); !errors.Is(err, mcptool.NewError(toolerr.CodeMissingArgument, "")) {
 		t.Fatalf("missing input: %v", err)
 	}
 }
@@ -622,28 +679,20 @@ func TestUpscaleInputNotFound(t *testing.T) {
 	_, err := h.call("upscale", map[string]any{
 		"workspace_id": "proj", "work_dir": root, "input": "missing.png", "model": "x",
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeInputNotFound {
 		t.Fatalf("want input_not_found, got %v", err)
 	}
 }
 
-// TestToolsListed confirms all five tools register with valid input schemas.
+// TestToolsListed confirms all five tools register, in order.
 func TestToolsListed(t *testing.T) {
-	h := newHarness(t, nil)
-	raw, err := h.srv.Call(context.Background(), "get_usage", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
+	var got []string
+	for _, tl := range newHarness(t, nil).ms.Tools() {
+		got = append(got, tl.Name)
 	}
-	_ = raw
-	for _, name := range []string{"get_usage", "generate", "upscale", "check_job", "list_models"} {
-		if _, err := h.srv.Call(context.Background(), name, json.RawMessage(`{}`)); err != nil {
-			// generate/check_job legitimately error on empty args (missing required);
-			// we only assert the tool is registered (no "unknown tool").
-			if strings.Contains(err.Error(), "unknown tool") {
-				t.Errorf("tool %q not registered", name)
-			}
-		}
+	if strings.Join(got, ",") != "get_usage,generate,upscale,check_job,list_models" {
+		t.Errorf("tools = %v", got)
 	}
 }
 
@@ -687,14 +736,12 @@ func TestAWorkspaceInputInAServerDirectoryIsRefused(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(srvDir, "config.toml"), []byte("hf_token = \"x\""), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resolver := workdir.NewResolver(srvDir)
-	srv := mcpserver.New("image-forge-mcp", "test",
-		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
-	Register(srv, &Deps{DefaultModel: "m", WS: workspace.NewManager(resolver.CheckBeneath), WorkDir: resolver,
-		Render: &fakeRenderer{seed: 1}, Jobs: job.NewManager(context.Background())})
+	resolver := testResolver(srvDir)
+	_, cl := serveTools(t, &Deps{DefaultModel: "m", WS: workspace.NewManager(resolver.CheckBeneath), WorkDir: resolver,
+		Render: &fakeRenderer{seed: 1}})
 	raw, _ := json.Marshal(map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x", "init": "image-forge/config.toml"})
-	_, err := srv.Call(context.Background(), "generate", raw)
-	var te *toolerr.Error
+	_, err := callOn(t, cl, "generate", raw, nil)
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodePathNotAllowed {
 		t.Errorf("generate with an init in a server directory = %v, want %s", err, toolerr.CodePathNotAllowed)
 	}
