@@ -35,6 +35,11 @@ import (
 // DirOutput is the server-written subdirectory holding rendered images.
 const DirOutput = "output"
 
+// DirPartial holds renders not yet placed. It is the server's alone: an
+// output name is a plain file name, so nothing placed in output/ and nothing
+// of the caller's lands there.
+const DirPartial = "output/.partial"
+
 // Workspace is a validated, materialized per-project directory.
 type Workspace struct {
 	ID      string

@@ -93,18 +93,17 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 		model := in.Model
 		jobID, err := d.Jobs.Submit("upscale", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
 			// Engine writes with plain os.Create (outside os.Root); render to a temp
-			// name inside the workspace, then re-materialize it atomically via os.Root.
-			tmpRel := filepath.Join(workspace.DirOutput, outputName+".tmp.png")
+			// name under workspace.DirPartial, then re-materialize it atomically
+			// via os.Root.
+			tmpRel := filepath.Join(workspace.DirPartial, outputName+".png")
 			finalRel := filepath.Join(workspace.DirOutput, outputName+".png")
-			// os.Create follows a symlink planted at that name, so the upscale
-			// would land outside the workspace. Clear the name through the
-			// containment root first — an os.Root remove unlinks the link
-			// itself instead of following it — so the engine always creates the
-			// file fresh, and a removal the root refuses stops the job before
-			// the path is handed out.
-			if err := ws.RemoveAll(tmpRel); err != nil {
+			// os.Create follows a symlink planted at that name: render
+			// into a directory made fresh (freshPartial), removed again on
+			// every path.
+			if err := freshPartial(ws); err != nil {
 				return nil, err
 			}
+			defer func() { _ = ws.RemoveAll(workspace.DirPartial) }()
 			uerr := d.Upscale.Upscale(ctx, UpscaleRequest{
 				Input:  inputAbs,
 				Output: ws.Path(tmpRel),
@@ -113,8 +112,6 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 			}, func(f float64, msg string) {
 				report(Progress{Fraction: f, Message: msg})
 			})
-			// The temporary file goes whatever happens next.
-			defer func() { _ = ws.RemoveAll(tmpRel) }()
 			if uerr != nil {
 				return nil, mapRenderErr(uerr)
 			}
