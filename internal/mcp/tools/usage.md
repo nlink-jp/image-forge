@@ -153,7 +153,7 @@ workspace).
 | invalid_workspace_id | match [a-zA-Z0-9_-]{1,64} |
 | workspace_failed | the workspace could not be created or read; check the work directory exists and is writable |
 | missing_argument | a required argument was absent or `null`; `details.argument` names it — supply it |
-| invalid_arguments | fix the argument `details.argument` names: an unknown one (names match exactly, case included), a wrong type, an empty `workspace_id` / `prompt` / `input` / `job_id`, an `output_name` that is not a plain file name, `mask` without `init`, `control` without `control_net`, or a `list_models` scope other than installed|catalog|all |
+| invalid_arguments | fix the argument `details.argument` names: an unknown one (names match exactly, case included), a wrong type, an empty `workspace_id` / `prompt` / `input` / `job_id`, an `output_name` that is not a plain file name, `mask` without `init`, `control` without `control_net`, a `batch` outside 1 to 8, or a `list_models` scope other than `installed`, `catalog` or `all` |
 | render_failed | inspect the message; a bad init/mask image or bad parameter → fix it and retry |
 | job_not_found | the server restarted (async jobs are in-memory); re-submit generate |
 | too_many_jobs | 128 jobs are already queued or running; wait for some to finish (`check_job`), then submit again |
