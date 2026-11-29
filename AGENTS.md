@@ -84,11 +84,18 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   `tools_test.go`, `contract_test.go`, `check_job_test.go`; `usage_test.go`
   holds the manual to every code); compare codes whole — `invalid_arguments`
   contains `invalid_argument`. `check_job`'s states are `failed`, not
-  `error`, and `cancelled` for a job the server stopped. An unknown tool is -32602 and a panic in a call -32603 — the
-  module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
-  the job manager's, even while it waits for input (the old loop looked at
-  its ctx only between lines, so a signal while it waited for input was
-  ignored until stdin closed, the resident engine with it).
+  `error`, and `cancelled` for a job the server stopped. An unknown tool is
+  -32602 and a panic in a call -32603 — the module's rules. SIGINT and
+  SIGTERM end `serve.Run` even while it waits for input; it then stops the
+  job manager (`Background`) and waits up to `jobDrain` before
+  `afterDrain`. The manager is not tied to the signal's ctx: its `Stop`
+  is what cancels its jobs. (The old loop looked at its ctx only between lines, so a
+  signal while it waited for input was ignored until stdin closed, the
+  resident engine with it.)
+- **A batch is N files.** The engine writes `engine.OutputPath(name, i, N)`
+  for image i with seed + i, and `generate` clears and reads exactly those
+  names (plus the single-image one) — never predict the names any other way.
+  `batch` is bounded to 1..8 (`maxBatch`).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
   mcptool/workdir only takes `_meta` from the call and carries pathguard's
   errors onto `mcptool.Error` (ADR-0010, ADR-0013); `LocalPath` returns

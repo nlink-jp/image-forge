@@ -325,7 +325,8 @@ Tools:
 - **`upscale`** — enqueue a Real-ESRGAN upscale of a workspace image:
   `workspace_id` + `input` (required), optional `model`/`scale`/`output_name`.
   Returns a `job_id`.
-- **`check_job`** — poll a `job_id`: `state` (queued/running/done/error),
+- **`check_job`** — poll a `job_id`: `state` (`queued`, `running`, `done`,
+  `failed`, or `cancelled` for a job the server stopped on its way out),
   progress, and on done the output PNG path(s) + seed(s).
 - **`list_models`** — installed / catalog models (`scope`), the same views as
   `models list --json`.

@@ -14,8 +14,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   are gone, and `toolerr` keeps only its codes. What a client sees:
   - **`check_job`'s states are `queued`, `running`, `done`, `failed` and
     `cancelled`**: a failed job was `error`, and one the server cancelled as
-    it stopped was `error` with `render_failed`; its `error` field keeps the
-    same sentence. The tool's description says so.
+    it stopped was `error` with `render_failed`. Its `error` field keeps the
+    sentence for a job cancelled while it ran; one cancelled before it
+    started says so. The tool's description names the states.
   - **With 128 jobs queued or running, `generate` and `upscale` are refused
     as `too_many_jobs`**; with one running and 128 queued, the next used to
     wait. While the server stops they are `shutting_down`. Both are in the
@@ -46,9 +47,22 @@ project adheres to [Semantic Versioning](https://semver.org/).
   or `upscale` after stopping returned a `job_id` whose job stayed queued
   (and waited for ever with the queue full); a job that never ran was
   recorded as cancelled while it ran. All closed by mcptool/job.
-- The `get_usage` manual had no row for `workspace_failed`, which clients do
-  receive; it has one now, and a test holds the table to every code the
-  server returns.
+- **`generate` with `batch` above 1 always failed** (`render_failed`: it read
+  a name the engine never writes for a batch). Each image is now placed as
+  `<output_name>-<seed + i>.png` and returned as its own entry in `outputs`.
+- **`batch` is bounded to 1–8** and refused as `invalid_arguments` naming
+  `batch` outside it: the engine holds a whole batch in memory, and nothing
+  bounded the number before.
+- A batch cleared only the names for the count it asked for, so a different
+  count from sd.cpp could have written the single-image name through a link
+  planted there. That name is cleared too, and the engine writes nothing
+  when the count differs.
+- `upscale` still placed its image after the server cancelled the job on its
+  way out, and left its temporary file when the engine failed.
+- The `get_usage` manual had no row for `workspace_failed` or
+  `missing_argument`, which clients do receive, and a bare `|` split its
+  `invalid_arguments` row. Both are fixed, and tests hold the table to every
+  code the server returns and every row to two cells.
 
 ## [0.32.0] - 2026-11-28
 

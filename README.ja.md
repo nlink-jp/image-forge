@@ -299,7 +299,8 @@ voice-/video-studio の MCP サーバー同様 **file-mediated**（ツールは�
   `batch` は 1〜8 で、バッチの各画像が seed + 添字の出力として 1 件ずつ返る。`job_id` を返す。
 - **`upscale`** — ワークスペース画像の Real-ESRGAN 拡大を投入: `workspace_id` +
   `input`（必須）、任意で `model`/`scale`/`output_name`。`job_id` を返す。
-- **`check_job`** — `job_id` をポーリング: `state`(queued/running/done/error)・進捗、
+- **`check_job`** — `job_id` をポーリング: `state`（`queued`・`running`・`done`・`failed`、
+  サーバが止まるときに止めたジョブは `cancelled`）・進捗、
   完了時に出力PNGパスとseed。
 - **`list_models`** — インストール済み / カタログ（`scope`）。`models list --json` と同一ビュー。
 
