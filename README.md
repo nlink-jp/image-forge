@@ -88,7 +88,8 @@ Progress is emitted as a JSON-line stream on stderr (`load` / `progress` / `done
 `progress` event's fraction only rises across the whole run — every image of a
 `--batch` or `--count` and the hires.fix pass included — and its message names the phase
 (`image 2/3: step 5/20`, `hires step 3/10`, `decoding the image`; `tile 3/16`
-for `upscale`).
+for `upscale`). With `--count`, each render is prefixed `image i/N` — or
+`render i/N` when it is a `--batch`.
 
 **Embedded metadata**: generated PNGs carry the prompt, parameters, and model in
 text chunks by default — an **AUTOMATIC1111-compatible `parameters` chunk** (which

@@ -82,7 +82,8 @@ steps、CFG、プロンプト前置）を encode した **プロファイル** �
 進捗は stderr への JSON 行ストリーム（`load` / `progress` / `done` / `error`）、
 1 行 1 イベント。出力パスは stdout に表示。`progress` の割合は、`--batch`・`--count` の全画像と
 hires.fix の工程を通して上がるだけで、メッセージは工程を示す（`image 2/3: step 5/20`・
-`hires step 3/10`・`decoding the image`。`upscale` では `tile 3/16`）。
+`hires step 3/10`・`decoding the image`。`upscale` では `tile 3/16`）。`--count` では、
+各回の先頭に `image i/N`（`--batch` のときは `render i/N`）が付く。
 
 **メタデータ埋め込み**: 生成PNGは既定でプロンプト・パラメータ・モデルをテキストチャンクに
 記録する — **AUTOMATIC1111互換の `parameters` チャンク**（Civitai/A1111 が解釈）＋
