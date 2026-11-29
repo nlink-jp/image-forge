@@ -67,9 +67,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - A batch reads every image before it places any, and one that still fails
   part-way through placing removes the images it created (a name that was
   there before — an earlier render of the same seed, or a link — keeps what
-  was written over it); they used to stay, unreported. A failed write in
-  the workspace no longer leaves its `.tmp` file behind.
-- **Progress only rises and names the phase**, for `gen` (`--count` too),
+  was written over it); they used to stay, unreported.
+- Placing a file in the workspace wrote through a fixed temporary name,
+  `<name>.tmp`: a link the caller left there was followed (the image landed
+  in the file it pointed at, and the final name became that link), and a
+  failed write left the temporary behind. The temporary name is now random
+  and created exclusively, and only it is removed on failure.
+- **Progress only rises and names the phase**, for `gen` (`--count` too:
+  each render is prefixed `image i/N`, or `render i/N` with `--batch`),
   `serve` and the MCP `check_job`. sd.cpp's progress callback counted the
   tiles of the image
   decode as steps, so after sampling the fraction fell back toward 0 and

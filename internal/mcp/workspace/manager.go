@@ -21,6 +21,8 @@
 package workspace
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -103,6 +105,11 @@ func (w *Workspace) ReadFile(rel string) ([]byte, error) {
 
 // WriteFileAtomic writes a workspace-relative file via temp+rename, fully
 // inside the containment root.
+//
+// The temporary name is random and created exclusively (O_EXCL fails on
+// anything already there, a link included, and never follows one), so the
+// write cannot go through a link the caller left at a predictable name, and
+// on failure only the file this call created is removed.
 func (w *Workspace) WriteFileAtomic(rel string, data []byte) error {
 	r, err := w.openRoot()
 	if err != nil {
@@ -120,13 +127,25 @@ func (w *Workspace) WriteFileAtomic(rel string, data []byte) error {
 			return mapRootErr("mkdir", dir, err)
 		}
 	}
-	tmp := rel + ".tmp"
-	if err := r.WriteFile(tmp, data, 0o644); err != nil {
-		_ = r.Remove(tmp) // a partial write leaves nothing
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	tmp := rel + ".tmp-" + hex.EncodeToString(b[:])
+	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
 		return mapRootErr("write", tmp, err)
 	}
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = r.Remove(tmp) // ours: created above
+		return mapRootErr("write", tmp, werr)
+	}
 	if err := r.Rename(tmp, rel); err != nil {
-		_ = r.Remove(tmp) // nor does a rename that failed
+		_ = r.Remove(tmp) // ours: created above
 		return mapRootErr("rename", rel, err)
 	}
 	return nil

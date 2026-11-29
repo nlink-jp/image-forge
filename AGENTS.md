@@ -105,8 +105,9 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   shared `output/.partial`, a per-job directory under it) was found to
   collide with the caller's files, another server, or a killed one. A batch
   reads every image before placing any; a failed placement removes only the
-  finals whose name was not there at all (`Lstat`), and `WriteFileAtomic`
-  removes its `.tmp` on failure. `batch` is bounded to 1..8 (`maxBatch`).
+  finals whose name was not there at all (`Lstat`). `WriteFileAtomic` writes
+  through a random temporary name created with `O_EXCL` (never a link, never
+  a name the caller could have prepared) and removes only that on failure. `batch` is bounded to 1..8 (`maxBatch`).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
   mcptool/workdir only takes `_meta` from the call and carries pathguard's
   errors onto `mcptool.Error` (ADR-0010, ADR-0013); `LocalPath` returns

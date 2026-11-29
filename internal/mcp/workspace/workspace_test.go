@@ -132,3 +132,67 @@ func TestReadFileSymlinkEscapeRejected(t *testing.T) {
 		t.Errorf("read through escaping symlink: %v, want path_not_allowed", err)
 	}
 }
+
+// WriteFileAtomic's temporary file is its own: a caller's entry at the name a
+// fixed temporary would have had — a file, a link inside the workspace, a
+// link out of it — is never written through, never removed, and the final
+// name gets a regular file, on success and on failure alike.
+func TestWriteFileAtomicLeavesTheCallersTmpNamesAlone(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{ID: "x", BaseDir: dir}
+	base := ws.Path()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "notes.txt"), []byte("notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(base, "output"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "output", "a.png.tmp"), []byte("mine"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../notes.txt", filepath.Join(base, "output", "b.png.tmp")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, "output", "c.png.tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base, "output", "d.png"), 0o755); err != nil { // the rename fails
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.png", "b.png", "c.png"} {
+		if err := ws.WriteFileAtomic(filepath.Join("output", name), []byte("PNG")); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		fi, err := os.Lstat(filepath.Join(base, "output", name))
+		if err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s is %v, %v; want a regular file", name, fi, err)
+		}
+	}
+	if err := ws.WriteFileAtomic(filepath.Join("output", "d.png"), []byte("PNG")); err == nil {
+		t.Error("writing over a directory succeeded")
+	}
+	for p, want := range map[string]string{
+		filepath.Join(base, "output", "a.png.tmp"): "mine",
+		filepath.Join(base, "notes.txt"):           "notes",
+		outside:                                    "outside",
+	} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q untouched", p, b, err, want)
+		}
+	}
+	for _, name := range []string{"b.png.tmp", "c.png.tmp"} {
+		if fi, err := os.Lstat(filepath.Join(base, "output", name)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("the caller's link %s is %v, %v", name, fi, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(base, "output", "*.tmp-*")); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+}
