@@ -19,6 +19,18 @@ package engine
 extern void goProgress(int step, int steps, float t, void* data);
 static void ifg_set_progress(void* data) { sd_set_progress_callback(goProgress, data); }
 
+// Generation events name the stage and count sampling passes; the older
+// callback above counts tiles as steps too. A render reports through these
+// and leaves the older one silent. sd.cpp's strings live only for the call,
+// and may be NULL.
+extern void goGenProgress(char* stage, char* detail, int pass, int64_t completed, int64_t total, void* data);
+static void ifg_gen_progress(const sd_generation_progress_t* p, void* data) {
+	goGenProgress((char*)(p->stage ? p->stage : ""), (char*)(p->detail ? p->detail : ""),
+	              p->sample_pass, p->completed, p->total, data);
+}
+static void ifg_set_gen_progress(sd_ctx_t* ctx, void* data) { sd_set_generation_progress_callback(ctx, ifg_gen_progress, data); }
+static void ifg_clear_gen_progress(sd_ctx_t* ctx) { sd_set_generation_progress_callback(ctx, NULL, NULL); }
+
 // A no-op progress callback keeps sd.cpp's built-in progress printer SILENT.
 // With NO callback registered, sd.cpp printf's a "|####| N/M - X MB/s" bar to
 // stdout — notably during model load in new_sd_ctx (before Render sets the real
@@ -216,20 +228,42 @@ func (s *sdSession) Close() error {
 	return nil
 }
 
+// tileSink receives the older callback's tile counts (the standalone upscale).
+type tileSink struct {
+	events chan<- Event
+	tiles  tileProgress
+}
+
 //export goProgress
 func goProgress(step, steps C.int, t C.float, data unsafe.Pointer) {
 	if data == nil {
 		return
 	}
-	ch, ok := cgo.Handle(data).Value().(chan<- Event)
-	if !ok {
+	s, ok := cgo.Handle(data).Value().(*tileSink)
+	if !ok || s.events == nil {
 		return
 	}
-	var p float64
-	if steps > 0 {
-		p = float64(step) / float64(steps)
+	p, msg := s.tiles.event(int(step), int(steps))
+	s.events <- Event{Kind: "progress", Progress: p, Message: msg}
+}
+
+// genSink receives a render's generation events.
+type genSink struct {
+	events chan<- Event
+	plan   *generationProgress
+}
+
+//export goGenProgress
+func goGenProgress(stage, detail *C.char, pass C.int, completed, total C.int64_t, data unsafe.Pointer) {
+	if data == nil {
+		return
 	}
-	ch <- Event{Kind: "progress", Progress: p, Message: fmt.Sprintf("step %d/%d", int(step), int(steps))}
+	s, ok := cgo.Handle(data).Value().(*genSink)
+	if !ok || s.events == nil {
+		return
+	}
+	p, msg := s.plan.event(C.GoString(stage), C.GoString(detail), int(pass), int64(completed), int64(total))
+	s.events <- Event{Kind: "progress", Progress: p, Message: msg}
 }
 
 // Render generates from the loaded model. The caller must read from events
@@ -399,10 +433,12 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 		}
 	}
 
-	h := cgo.NewHandle(events)
+	// Progress comes from the generation events (goGenProgress); the older
+	// callback stays the silent no-op, so tiles are not counted as steps.
+	h := cgo.NewHandle(&genSink{events: events, plan: newGenerationProgress(batch, req.Hires)})
 	defer h.Delete()
-	C.ifg_set_progress(unsafe.Pointer(h))
-	defer C.ifg_silence_progress() // detach goProgress (LIFO: before h.Delete) and stay silent
+	C.ifg_set_gen_progress(s.ctx, unsafe.Pointer(h))
+	defer C.ifg_clear_gen_progress(s.ctx) // detach (LIFO: before h.Delete); the context is idle again
 
 	// Honor ctx: generate_image is a single blocking C call, so we wire ctx
 	// cancellation into sd.cpp's real cancel (a flag the sampler checks) from a
@@ -454,7 +490,9 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 		if err := saveImage(list[i].image, path, meta); err != nil {
 			return err
 		}
-		events <- Event{Kind: "done", Progress: 1, Output: path, Seed: seed}
+		if events != nil {
+			events <- Event{Kind: "done", Progress: 1, Output: path, Seed: seed}
+		}
 	}
 	return nil
 }
@@ -575,7 +613,7 @@ func Upscale(p UpscaleParams) error {
 
 	// Route any progress the upscaler reports to Events, then restore silence.
 	if p.Events != nil {
-		h := cgo.NewHandle(p.Events)
+		h := cgo.NewHandle(&tileSink{events: p.Events})
 		defer h.Delete()
 		C.ifg_set_progress(unsafe.Pointer(h))
 		defer C.ifg_silence_progress()

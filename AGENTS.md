@@ -154,6 +154,17 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
 - **Toolchain for the engine build**: `cmake` (`brew install cmake`) and the Xcode
   **Metal Toolchain** (`xcodebuild -downloadComponent MetalToolchain`) are required
   for `make deps` / `make build-engine`. Neither is needed for scaffold work.
+- **Render progress comes from sd.cpp's generation events, not its progress
+  callback.** `sd_set_progress_callback` fires for every sampling step *and*
+  every tile of a tiled VAE decode or ESRGAN pass, as `(step, steps)` alone:
+  the fraction fell back to 0 after sampling and tiles read as steps ("step
+  140/140" for 8 steps). A render registers `sd_set_generation_progress_callback`
+  on its context (stage, sampling pass, steps) and leaves the older callback
+  the silent no-op; `generationProgress` (`progress.go`, pure, tested without
+  cgo) maps passes to images (N base passes, then N hires passes), keeps the
+  fraction rising, and holds it at 0.95 until the decode after the last pass.
+  The standalone `upscale` has only the older callback and counts tiles
+  (`tileProgress`).
 - **sd.cpp prints progress to stdout unless a callback is registered (critical)**:
   with no `sd_progress_cb` set, sd.cpp printf's a `|####| N/M - X MB/s` bar to
   **fd 1 (stdout)** — notably during model load in `new_sd_ctx` (before Render sets

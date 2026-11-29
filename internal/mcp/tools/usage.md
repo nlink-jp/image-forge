@@ -126,7 +126,10 @@ Required: `workspace_id`, `input`.
    128 queued or running, the next is refused as `too_many_jobs`.
 2. `check_job {job_id}` → `state` is `queued` | `running` | `done` | `failed`
    | `cancelled`, with `progress` (`fraction` 0..1, `message`). `cancelled` is
-   a job the server stopped as it shut down.
+   a job the server stopped as it shut down. `fraction` only rises, across
+   every image of a batch and the hires.fix pass; `message` names the phase
+   (`image 2/3: step 5/20`, `hires step 3/10`, `decoding the image`, and
+   `tile 3/16` for `upscale`).
 3. On `done`: `result.outputs` is a list of
    `{path (workspace-relative), abs_path (absolute), seed}`. Show `abs_path` to
    the user; reuse `path` for a follow-up img2img in the same workspace.

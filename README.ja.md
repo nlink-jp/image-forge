@@ -80,7 +80,9 @@ steps、CFG、プロンプト前置）を encode した **プロファイル** �
 | `--no-metadata` | プロンプト/パラメータ/モデルを PNG に埋め込まない |
 
 進捗は stderr への JSON 行ストリーム（`load` / `progress` / `done` / `error`）、
-1 行 1 イベント。出力パスは stdout に表示。
+1 行 1 イベント。出力パスは stdout に表示。`progress` の割合は、バッチの全画像と
+hires.fix の工程を通して上がるだけで、メッセージは工程を示す（`image 2/3: step 5/20`・
+`hires step 3/10`・`decoding the image`。`upscale` では `tile 3/16`）。
 
 **メタデータ埋め込み**: 生成PNGは既定でプロンプト・パラメータ・モデルをテキストチャンクに
 記録する — **AUTOMATIC1111互換の `parameters` チャンク**（Civitai/A1111 が解釈）＋
@@ -255,7 +257,7 @@ image-forge serve < requests.jsonl
 
 **出力** — stdout に 1 行 1 イベント:
 開始時 `{"kind":"ready"}`、（再）ロード時 `{"kind":"load","message":"<path>"}`、
-ステップ毎 `{"kind":"progress","progress":0.5}`、画像毎 `{"kind":"done","output":"a.png"}`、
+進むごとに `{"kind":"progress","progress":0.5,"message":"step 4/8"}`（`gen` と同じく上がるだけで工程を示す）、画像毎 `{"kind":"done","output":"a.png"}`、
 失敗時 `{"kind":"error","message":"..."}`。
 
 ### `mcp` — MCP サーバー（AIから使う）

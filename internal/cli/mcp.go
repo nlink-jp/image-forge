@@ -219,21 +219,7 @@ func (a *residentRenderer) Render(ctx context.Context, req tools.RenderRequest, 
 
 	events := make(chan engine.Event, 8)
 	done := make(chan struct{})
-	go func() {
-		for ev := range events {
-			switch ev.Kind {
-			case "load":
-				if report != nil {
-					report(0, "loading model")
-				}
-			case "progress":
-				if report != nil {
-					report(ev.Progress, ev.Message)
-				}
-			}
-		}
-		close(done)
-	}()
+	go relayProgress(events, report, done)
 	_, seed, err := a.re.Render(ctx, rr, events)
 	close(events)
 	<-done
@@ -289,14 +275,7 @@ func (u *engineUpscaler) Upscale(ctx context.Context, req tools.UpscaleRequest, 
 
 	events := make(chan engine.Event, 8)
 	done := make(chan struct{})
-	go func() {
-		for ev := range events {
-			if ev.Kind == "progress" && report != nil {
-				report(ev.Progress, ev.Message)
-			}
-		}
-		close(done)
-	}()
+	go relayProgress(events, report, done)
 	uerr := engine.Upscale(engine.UpscaleParams{
 		InputPath:  req.Input,
 		ESRGANPath: esrgan,
@@ -364,4 +343,25 @@ func ensureInstalled(name string) error {
 			"model %q is not installed — call list_models (scope=installed); the user pulls catalog models with `image-forge models pull %s`", name, name)
 	}
 	return nil
+}
+
+// relayProgress hands the engine's events to a job's report until events is
+// closed, then closes done. A load is reported as such, progress as the
+// engine words it, and a written image as 1: the work is through. report may
+// be nil; the events are drained either way, so the engine never blocks.
+func relayProgress(events <-chan engine.Event, report func(float64, string), done chan<- struct{}) {
+	defer close(done)
+	for ev := range events {
+		if report == nil {
+			continue
+		}
+		switch ev.Kind {
+		case "load":
+			report(0, "loading model")
+		case "progress":
+			report(ev.Progress, ev.Message)
+		case "done":
+			report(1, "done")
+		}
+	}
 }

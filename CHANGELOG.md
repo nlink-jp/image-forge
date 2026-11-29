@@ -65,6 +65,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
   which used to write what they got.
 - A batch that fails part-way through placing removes the images it had
   placed; they used to stay, unreported.
+- **Progress only rises and names the phase**, for `gen`, `serve` and the MCP
+  `check_job`. sd.cpp's progress callback counted the tiles of the image
+  decode as steps, so after sampling the fraction fell back toward 0 and
+  read like `step 140/140` for an 8-step render; a batch restarted from 0 for
+  every image. Progress now comes from sd.cpp's generation events: one
+  fraction across the whole run, with messages such as `image 2/3: step
+  5/20`, `hires step 3/10` and `decoding the image`, and `tile 3/16` for
+  `upscale`. A finished render reports 1.
 - `upscale` still placed its image after the server cancelled the job on its
   way out, and left its temporary file when the engine failed.
 - The `get_usage` manual had no row for `workspace_failed` or

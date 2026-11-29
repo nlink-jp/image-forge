@@ -84,7 +84,11 @@ fp16-fix VAE.
 | `--no-metadata` | do not embed the prompt/parameters/model into the PNG |
 
 Progress is emitted as a JSON-line stream on stderr (`load` / `progress` / `done` /
-`error`), one event per line; the output path is printed to stdout.
+`error`), one event per line; the output path is printed to stdout. A
+`progress` event's fraction only rises across the whole run — every image of a
+batch and the hires.fix pass included — and its message names the phase
+(`image 2/3: step 5/20`, `hires step 3/10`, `decoding the image`; `tile 3/16`
+for `upscale`).
 
 **Embedded metadata**: generated PNGs carry the prompt, parameters, and model in
 text chunks by default — an **AUTOMATIC1111-compatible `parameters` chunk** (which
@@ -272,7 +276,8 @@ optional fields fall back to the model profile. `seed: -1` draws a random seed
 
 **Output** — one JSON event per line on stdout:
 `{"kind":"ready"}` at start, `{"kind":"load","message":"<path>"}` on a (re)load,
-`{"kind":"progress","progress":0.5}` per step, `{"kind":"done","output":"a.png"}`
+`{"kind":"progress","progress":0.5,"message":"step 4/8"}` as it goes (rising, the
+phase named, as for `gen`), `{"kind":"done","output":"a.png"}`
 per image, `{"kind":"error","message":"..."}` on failure.
 
 ### `mcp` — MCP server (use it from an AI)
