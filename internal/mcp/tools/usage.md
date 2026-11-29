@@ -16,6 +16,7 @@ All output lives in a workspace: `<work_dir>/<workspace_id>/`
 ```
 <input images>       img2img / inpaint / control inputs   (you place these)
 output/              rendered PNGs                         (server-written)
+output/.partial/     renders not yet placed                (the server's; emptied per job)
 ```
 
 - `workspace_id`: `[a-zA-Z0-9_-]{1,64}`, one per generation project.
@@ -62,10 +63,10 @@ Required: `workspace_id`, `prompt`.
 - `work_dir` — the absolute directory you can read back (see above).
 - `negative` — negative prompt.
 - `seed` — integer; `-1` = random (the concrete seed is reported back).
-- `steps`, `cfg`, `width`, `height`, `sampler`, `scheduler`, `clip_skip`,
-  `batch` — override the model profile's defaults.
-- `batch` — images per run, `1` to `8`. Image *i* gets seed + *i* and its own
-  entry in `outputs`.
+- `steps`, `cfg`, `width`, `height`, `sampler`, `scheduler`, `clip_skip` —
+  override the model profile's defaults.
+- `batch` — images per run, `1` (the default) to `8`. Image *i* gets seed + *i*
+  and its own entry in `outputs`.
 - `init` — img2img source, a workspace-relative image path.
 - `mask` — inpaint mask, a workspace-relative image path; **requires `init`**
   (white = regenerate, black = keep).
