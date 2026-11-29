@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -135,7 +136,9 @@ func TestTheEngineIsFreedOnlyAfterADrain(t *testing.T) {
 }
 
 // runMCP hands the jobs to serve.Run as background work, drained for
-// jobDrain (30 s), and the engine to afterDrain.
+// jobDrain (30 s), and the engine to afterDrain. The jobs drained are the
+// ones the tools submit to, the engine freed is the resident one, and the
+// one logger reaches the server, the tools and serve.Run.
 func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 	if jobDrain != 30*time.Second {
 		t.Errorf("jobDrain = %v, want 30s", jobDrain)
@@ -144,14 +147,35 @@ func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var background, drain, after bool
+	var background, drain, after, toolsJobs bool
+	loggers := map[string]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.CompositeLit); ok {
+			// Which struct each Logger: logger sits in.
+			if sel, ok := lit.Type.(*ast.SelectorExpr); ok {
+				for _, e := range lit.Elts {
+					kv, _ := e.(*ast.KeyValueExpr)
+					if kv == nil {
+						continue
+					}
+					k, _ := kv.Key.(*ast.Ident)
+					v, _ := kv.Value.(*ast.Ident)
+					if k != nil && v != nil && k.Name == "Logger" && v.Name == "logger" {
+						loggers[fmt.Sprint(sel.X)+"."+sel.Sel.Name] = true
+					}
+				}
+			}
+		}
 		kv, ok := n.(*ast.KeyValueExpr)
 		if !ok {
 			return true
 		}
 		k, _ := kv.Key.(*ast.Ident)
 		switch {
+		case k != nil && k.Name == "Jobs":
+			id, ok := kv.Value.(*ast.Ident)
+			toolsJobs = ok && id.Name == "jobs"
+
 		case k != nil && k.Name == "Background":
 			lit, _ := kv.Value.(*ast.CompositeLit)
 			for _, e := range lit.Elts {
@@ -164,13 +188,30 @@ func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 			drain = ok && id.Name == "jobDrain"
 		case k != nil && k.Name == "AfterDrain":
 			call, ok := kv.Value.(*ast.CallExpr)
+			if !ok {
+				break
+			}
 			fn, _ := call.Fun.(*ast.Ident)
-			after = ok && fn != nil && fn.Name == "afterDrain"
+			var closes bool
+			if len(call.Args) == 2 {
+				sel, _ := call.Args[0].(*ast.SelectorExpr)
+				x, _ := sel.X.(*ast.Ident)
+				closes = sel != nil && x != nil && x.Name == "re" && sel.Sel.Name == "Close"
+			}
+			after = fn != nil && fn.Name == "afterDrain" && closes
 		}
 		return true
 	})
 	if !background || !drain || !after {
-		t.Errorf("serve.Options: the jobs as Background %v, DrainTimeout jobDrain %v, AfterDrain afterDrain %v", background, drain, after)
+		t.Errorf("serve.Options: the jobs as Background %v, DrainTimeout jobDrain %v, AfterDrain afterDrain(re.Close, …) %v", background, drain, after)
+	}
+	if !toolsJobs {
+		t.Error("tools.Deps does not get Jobs: jobs — the tools would submit to a manager nobody drains")
+	}
+	for _, want := range []string{"mcptool.Options", "tools.Deps", "serve.Options"} {
+		if !loggers[want] {
+			t.Errorf("%s does not get Logger: logger (got %v)", want, loggers)
+		}
 	}
 }
 
