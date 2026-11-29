@@ -93,9 +93,11 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   signal while it waited for input was ignored until stdin closed, the
   resident engine with it.)
 - **A batch is N files.** The engine writes `engine.OutputPath(name, i, N)`
-  for image i with seed + i, and `generate` clears and reads exactly those
-  names (plus the single-image one) — never predict the names any other way.
-  `batch` is bounded to 1..8 (`maxBatch`).
+  for image i with seed + i, and `generate` reads exactly those names —
+  never predict them any other way. Renders go to `output/.partial/`
+  (`workspace.DirPartial`), which `freshPartial` empties and makes again
+  before each job and a defer removes after it: containment never depends
+  on knowing the names. `batch` is bounded to 1..8 (`maxBatch`).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
   mcptool/workdir only takes `_meta` from the call and carries pathguard's
   errors onto `mcptool.Error` (ADR-0010, ADR-0013); `LocalPath` returns

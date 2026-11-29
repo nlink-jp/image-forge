@@ -52,11 +52,19 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `<output_name>-<seed + i>.png` and returned as its own entry in `outputs`.
 - **`batch` is bounded to 1–8** and refused as `invalid_arguments` naming
   `batch` outside it: the engine holds a whole batch in memory, and nothing
-  bounded the number before.
-- A batch cleared only the names for the count it asked for, so a different
-  count from sd.cpp could have written the single-image name through a link
-  planted there. That name is cleared too, and the engine writes nothing
-  when the count differs.
+  bounded the number before. 0 and below, which used to pass as 1, are
+  refused too.
+- Renders go to `output/.partial/`, emptied and made again before each job
+  and removed after it. The temporary names used to sit in `output/` as
+  `<name>.tmp-<i>.png`, where a file of the caller's (an earlier output named
+  `gen.tmp`) could be overwritten and deleted by a batch; and a batch
+  cleared only the names for the count it asked for, so a different count
+  from sd.cpp could have written through a link planted at another name.
+- The engine writes nothing when sd.cpp returns a different number of images
+  than asked for. This holds for the CLI's `gen --batch` and `serve` too,
+  which used to write what they got.
+- A batch that fails part-way through placing removes the images it had
+  placed; they used to stay, unreported.
 - `upscale` still placed its image after the server cancelled the job on its
   way out, and left its temporary file when the engine failed.
 - The `get_usage` manual had no row for `workspace_failed` or
