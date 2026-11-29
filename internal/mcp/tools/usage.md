@@ -16,7 +16,7 @@ All output lives in a workspace: `<work_dir>/<workspace_id>/`
 ```
 <input images>       img2img / inpaint / control inputs   (you place these)
 output/              rendered PNGs                         (server-written)
-output/.partial/     renders not yet placed                (the server's; emptied per job)
+output/.partial/     renders not yet placed                (the server's; one directory per job)
 ```
 
 - `workspace_id`: `[a-zA-Z0-9_-]{1,64}`, one per generation project.

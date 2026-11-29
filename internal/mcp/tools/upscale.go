@@ -95,15 +95,16 @@ func registerUpscale(ms *mcptool.Server, d *Deps) error {
 			// Engine writes with plain os.Create (outside os.Root); render to a temp
 			// name under workspace.DirPartial, then re-materialize it atomically
 			// via os.Root.
-			tmpRel := filepath.Join(workspace.DirPartial, outputName+".png")
-			finalRel := filepath.Join(workspace.DirOutput, outputName+".png")
 			// os.Create follows a symlink planted at that name: render
-			// into a directory made fresh (freshPartial), removed again on
-			// every path.
-			if err := freshPartial(ws); err != nil {
+			// into a scratch directory of this job's own (jobScratch),
+			// removed again on every path.
+			scratch, cleanup, err := jobScratch(ws)
+			if err != nil {
 				return nil, err
 			}
-			defer func() { _ = ws.RemoveAll(workspace.DirPartial) }()
+			defer cleanup()
+			tmpRel := filepath.Join(scratch, outputName+".png")
+			finalRel := filepath.Join(workspace.DirOutput, outputName+".png")
 			uerr := d.Upscale.Upscale(ctx, UpscaleRequest{
 				Input:  inputAbs,
 				Output: ws.Path(tmpRel),

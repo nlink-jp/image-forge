@@ -35,9 +35,10 @@ import (
 // DirOutput is the server-written subdirectory holding rendered images.
 const DirOutput = "output"
 
-// DirPartial holds renders not yet placed. It is the server's alone: an
-// output name is a plain file name, so nothing placed in output/ and nothing
-// of the caller's lands there.
+// DirPartial holds renders not yet placed, each job in a directory of its own
+// under it (see the tools' jobScratch). It is the server's alone: an output
+// name is a plain file name, so nothing placed in output/ and nothing of the
+// caller's lands there.
 const DirPartial = "output/.partial"
 
 // Workspace is a validated, materialized per-project directory.
@@ -154,6 +155,28 @@ func (w *Workspace) MkdirAll(rel string) error {
 	}
 	defer r.Close()
 	return mapRootErr("mkdir", rel, r.MkdirAll(rel, 0o755))
+}
+
+// Mkdir creates one workspace-relative directory; it fails if anything is
+// already there.
+func (w *Workspace) Mkdir(rel string) error {
+	r, err := w.openRoot()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return mapRootErr("mkdir", rel, r.Mkdir(rel, 0o700))
+}
+
+// Remove removes one workspace-relative name: a file, a link (not what it
+// points at) or an empty directory.
+func (w *Workspace) Remove(rel string) error {
+	r, err := w.openRoot()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return mapRootErr("remove", rel, r.Remove(rel))
 }
 
 // RemoveAll removes a workspace-relative tree.

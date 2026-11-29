@@ -54,17 +54,20 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `batch` outside it: the engine holds a whole batch in memory, and nothing
   bounded the number before. 0 and below, which used to pass as 1, are
   refused too.
-- Renders go to `output/.partial/`, emptied and made again before each job
-  and removed after it. The temporary names used to sit in `output/` as
-  `<name>.tmp-<i>.png`, where a file of the caller's (an earlier output named
-  `gen.tmp`) could be overwritten and deleted by a batch; and a batch
-  cleared only the names for the count it asked for, so a different count
-  from sd.cpp could have written through a link planted at another name.
+- Each job renders into a new directory of its own with a random name under
+  `output/.partial/`, removed when the job ends. The temporary names used to
+  sit in `output/` as `<name>.tmp-<i>.png`, where a file of the caller's (an
+  earlier output named `gen.tmp`) could be overwritten and deleted by a
+  batch; and a batch cleared only the names for the count it asked for, so a
+  different count from sd.cpp could have written through a link planted at
+  another name. Two servers on the same workspace never share a directory.
 - The engine writes nothing when sd.cpp returns a different number of images
   than asked for. This holds for the CLI's `gen --batch` and `serve` too,
   which used to write what they got.
-- A batch that fails part-way through placing removes the images it had
-  placed; they used to stay, unreported.
+- A batch reads every image before it places any, and one that still fails
+  part-way through placing removes the images it created (one it wrote over,
+  the same seed rendered before, keeps the new render); they used to stay,
+  unreported.
 - **Progress only rises and names the phase**, for `gen`, `serve` and the MCP
   `check_job`. sd.cpp's progress callback counted the tiles of the image
   decode as steps, so after sampling the fraction fell back toward 0 and

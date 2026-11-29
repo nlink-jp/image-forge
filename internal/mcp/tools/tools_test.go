@@ -295,9 +295,9 @@ func TestARenderThatFailsAfterWritingLeavesNothing(t *testing.T) {
 	}
 }
 
-// A batch that fails part-way through placing takes back the images it had
-// placed: the job reports no output, so none is left behind.
-func TestABatchThatFailsWhilePlacingTakesBackWhatItPlaced(t *testing.T) {
+// A batch the engine left an image short of places none of them: every
+// image is read before any is placed, and the job reports no output.
+func TestABatchWithAnUnreadableImagePlacesNone(t *testing.T) {
 	h := newHarness(t, &fakeRenderer{seed: 9, unreadable: 2})
 	root := seedWorkspace(t, "proj")
 	out, err := h.call("generate", map[string]any{
@@ -1005,8 +1005,9 @@ func TestGenerateRefusesABatchOutOfRange(t *testing.T) {
 }
 
 // A link planted in the scratch directory, at any name the engine might
-// write, is gone before it renders, and so is the directory afterwards.
-func TestARenderStartsFromAFreshScratchDirectory(t *testing.T) {
+// write, is never written through: each job renders into a new directory of
+// its own with a random name, and removes only that directory afterwards.
+func TestARenderNeverWritesThroughAPlantedScratchLink(t *testing.T) {
 	h := newHarness(t, &fakeRenderer{seed: 5})
 	root := seedWorkspace(t, "proj")
 	outside := filepath.Join(t.TempDir(), "target.png")
@@ -1014,7 +1015,8 @@ func TestARenderStartsFromAFreshScratchDirectory(t *testing.T) {
 	if err := os.MkdirAll(partial, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"gen.png", "gen-0.png", "gen-1.png", "gen-2.png"} {
+	planted := []string{"gen.png", "gen-0.png", "gen-1.png"}
+	for _, name := range planted {
 		if err := os.Symlink(outside, filepath.Join(partial, name)); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
@@ -1031,13 +1033,126 @@ func TestARenderStartsFromAFreshScratchDirectory(t *testing.T) {
 	if _, err := os.Stat(outside); !os.IsNotExist(err) {
 		t.Errorf("the render reached the link's target (stat: %v)", err)
 	}
-	if _, err := os.Lstat(partial); !os.IsNotExist(err) {
-		t.Errorf("the scratch directory survived the job (lstat: %v)", err)
+	left, _ := os.ReadDir(partial)
+	if len(left) != len(planted) {
+		t.Errorf("the scratch directory holds %v; want only the %d planted links, the job's own directory gone", left, len(planted))
 	}
 }
 
-// A scratch directory that is a link out of the workspace refuses the job;
-// nothing is written where it points.
+// Another server on the same workspace, or a job of its own, keeps its
+// scratch: a job neither empties the shared directory nor removes it while
+// something else is in it.
+func TestAJobLeavesAnotherJobsScratchAlone(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 5})
+	root := seedWorkspace(t, "proj")
+	other := filepath.Join(root, "proj", "output", ".partial", "another-job")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "gen.png"), []byte("theirs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.call("generate", map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl"})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if st := h.pollDone(out.(map[string]any)["job_id"].(string)); st.State != "done" {
+		t.Fatalf("state %s: %v", st.State, st.Error)
+	}
+	if b, err := os.ReadFile(filepath.Join(other, "gen.png")); err != nil || string(b) != "theirs" {
+		t.Errorf("the other job's render = %q, %v", b, err)
+	}
+}
+
+// A file of the caller's in output/ whose name looks like a temporary one —
+// an earlier output named gen.tmp, say — survives a batch.
+func TestABatchLeavesTheCallersFilesAlone(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 5})
+	root := seedWorkspace(t, "proj")
+	outDir := filepath.Join(root, "proj", "output")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mine := []string{"gen.tmp-0.png", "gen.tmp-1.png", "gen.tmp.png", "gen.png", "gen-0.png"}
+	for _, name := range mine {
+		if err := os.WriteFile(filepath.Join(outDir, name), []byte("mine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := h.call("generate", map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl", "batch": 2})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if st := h.pollDone(out.(map[string]any)["job_id"].(string)); st.State != "done" {
+		t.Fatalf("state %s: %v", st.State, st.Error)
+	}
+	for _, name := range mine {
+		if b, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(b) != "mine" {
+			t.Errorf("%s = %q, %v; want the caller's file untouched", name, b, err)
+		}
+	}
+}
+
+// With output/ a link to another directory of the workspace, the job's
+// scratch lands there, and a file of the caller's beside it survives.
+func TestAnOutputLinkInsideTheWorkspaceReachesNoFurther(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 5})
+	root := seedWorkspace(t, "proj")
+	sub := filepath.Join(root, "proj", "sub")
+	if err := os.MkdirAll(filepath.Join(sub, ".partial"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(sub, ".partial", "keep.txt")
+	if err := os.WriteFile(keep, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Relative, so the containment root follows it (an absolute link is
+	// refused outright).
+	if err := os.Symlink("sub", filepath.Join(root, "proj", "output")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	out, err := h.call("generate", map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl"})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if st := h.pollDone(out.(map[string]any)["job_id"].(string)); st.State != "done" {
+		t.Fatalf("state %s: %v", st.State, st.Error)
+	}
+	if b, err := os.ReadFile(keep); err != nil || string(b) != "mine" {
+		t.Errorf("keep.txt = %q, %v; want the caller's file untouched", b, err)
+	}
+}
+
+// A batch that fails while placing removes the images it created, and keeps
+// one it wrote over: an earlier render under the same name is not lost.
+func TestARollbackRemovesOnlyWhatTheJobCreated(t *testing.T) {
+	h := newHarness(t, &fakeRenderer{seed: 9})
+	root := seedWorkspace(t, "proj")
+	outDir := filepath.Join(root, "proj", "output")
+	if err := os.MkdirAll(filepath.Join(outDir, "gen-11.png"), 0o755); err != nil { // image 2 cannot be placed
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "gen-9.png"), []byte("earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.call("generate", map[string]any{"workspace_id": "proj", "work_dir": root, "prompt": "x", "model": "sdxl", "batch": 3})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if st := h.pollDone(out.(map[string]any)["job_id"].(string)); st.State != "failed" {
+		t.Fatalf("state %s, want failed", st.State)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "gen-9.png")); err != nil {
+		t.Errorf("gen-9.png, which was there before, is gone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "gen-10.png")); !os.IsNotExist(err) {
+		t.Errorf("gen-10.png, which the job created, was not taken back (stat: %v)", err)
+	}
+}
+
+// A scratch directory that is a link out of the workspace is never written
+// through: the job makes its own directory where the link leads only if the
+// containment root allows it, and nothing lands outside.
 func TestALinkedScratchDirectoryIsNeverWrittenThrough(t *testing.T) {
 	h := newHarness(t, &fakeRenderer{seed: 5})
 	root := seedWorkspace(t, "proj")
