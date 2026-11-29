@@ -147,7 +147,7 @@ func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var background, drain, after, toolsJobs bool
+	var background, drain, after, toolsJobs, renders bool
 	loggers := map[string]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		if lit, ok := n.(*ast.CompositeLit); ok {
@@ -172,6 +172,10 @@ func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 		}
 		k, _ := kv.Key.(*ast.Ident)
 		switch {
+		case k != nil && k.Name == "re":
+			// residentRenderer{re: re}: the engine the tools render on.
+			id, ok := kv.Value.(*ast.Ident)
+			renders = renders || (ok && id.Name == "re")
 		case k != nil && k.Name == "Jobs":
 			id, ok := kv.Value.(*ast.Ident)
 			toolsJobs = ok && id.Name == "jobs"
@@ -204,6 +208,9 @@ func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 	})
 	if !background || !drain || !after {
 		t.Errorf("serve.Options: the jobs as Background %v, DrainTimeout jobDrain %v, AfterDrain afterDrain(re.Close, …) %v", background, drain, after)
+	}
+	if !renders {
+		t.Error("residentRenderer does not get re: re — the engine afterDrain frees would not be the one the tools render on")
 	}
 	if !toolsJobs {
 		t.Error("tools.Deps does not get Jobs: jobs — the tools would submit to a manager nobody drains")
