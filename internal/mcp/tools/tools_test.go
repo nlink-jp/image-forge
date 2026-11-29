@@ -20,6 +20,7 @@ import (
 	"github.com/nlink-jp/pathguard"
 	pgwd "github.com/nlink-jp/pathguard/workdir"
 
+	"github.com/nlink-jp/image-forge/internal/engine"
 	"github.com/nlink-jp/image-forge/internal/mcp/toolerr"
 	"github.com/nlink-jp/image-forge/internal/mcp/workspace"
 )
@@ -807,7 +808,75 @@ func TestAWorkspaceInputInAServerDirectoryIsRefused(t *testing.T) {
 	_, err := callOn(t, cl, "generate", raw, nil)
 	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodePathNotAllowed {
-		t.Errorf("generate with an init in a server directory = %v, want %s", err, toolerr.CodePathNotAllowed)
+		t.Fatalf("generate with an init in a server directory = %v, want %s", err, toolerr.CodePathNotAllowed)
+	}
+	// The refusal names the input as given and says why: pathguard's reason
+	// is carried, not dropped.
+	const lead = `"image-forge/config.toml" is refused: `
+	if !strings.HasPrefix(te.Message, lead) || len(te.Message) == len(lead) {
+		t.Errorf("message = %q, want %s<pathguard's reason>", te.Message, lead)
+	}
+
+	// upscale reads its input through the same judgement.
+	_, cl = serveTools(t, &Deps{WS: workspace.NewManager(resolver.CheckBeneath), WorkDir: resolver, Upscale: &fakeUpscaler{}})
+	raw, _ = json.Marshal(map[string]any{"workspace_id": "proj", "work_dir": root, "input": "image-forge/config.toml", "model": "x"})
+	_, err = callOn(t, cl, "upscale", raw, nil)
+	if !errors.As(err, &te) || te.Code != toolerr.CodePathNotAllowed || !strings.HasPrefix(te.Message, lead) {
+		t.Errorf("upscale of an input in a server directory = %v, want %s naming it", err, toolerr.CodePathNotAllowed)
+	}
+}
+
+// upscale refuses an empty or malformed argument before anything is queued,
+// naming the argument.
+func TestUpscaleRefusesEmptyAndMalformedArguments(t *testing.T) {
+	h := newHarness(t, nil)
+	root := seedWorkspace(t, "proj")
+	for _, c := range []struct {
+		arg  string
+		args map[string]any
+	}{
+		{"workspace_id", map[string]any{"workspace_id": "", "work_dir": root, "input": "in.png"}},
+		{"input", map[string]any{"workspace_id": "proj", "work_dir": root, "input": ""}},
+		{"output_name", map[string]any{"workspace_id": "proj", "work_dir": root, "input": "in.png", "output_name": "../up"}},
+		{"output_name", map[string]any{"workspace_id": "proj", "work_dir": root, "input": "in.png", "output_name": "a/b"}},
+	} {
+		_, err := h.call("upscale", c.args)
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != c.arg {
+			t.Errorf("%v: err = %v, want invalid_arguments naming %s", c.args, err, c.arg)
+		}
+	}
+}
+
+// An upscale that fails says why in check_job's code: a code of its own is
+// kept, a build without the runtime is no_runtime, anything else is
+// render_failed.
+func TestUpscaleErrorsAreMapped(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{mcptool.NewError(toolerr.CodeModelNotFound, "not installed"), toolerr.CodeModelNotFound},
+		{fmt.Errorf("open: %w", engine.ErrNoRuntime), toolerr.CodeNoRuntime},
+		{errors.New("esrgan: out of memory"), toolerr.CodeRenderFailed},
+	} {
+		h := newHarness(t, nil)
+		h.ups.failWith = c.err
+		root := seedWorkspace(t, "proj")
+		if err := os.WriteFile(filepath.Join(root, "proj", "in.png"), []byte("img"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := h.call("upscale", map[string]any{"workspace_id": "proj", "work_dir": root, "input": "in.png", "model": "x"})
+		if err != nil {
+			t.Fatalf("upscale submit: %v", err)
+		}
+		st := h.pollDone(out.(map[string]any)["job_id"].(string))
+		if st.State != "failed" || st.Error == nil || st.Error.Code != c.want {
+			t.Errorf("%v: got %+v, want failed %s", c.err, st, c.want)
+		}
+		if left, _ := filepath.Glob(filepath.Join(root, "proj", "output", "*")); len(left) != 0 {
+			t.Errorf("%v: a failed upscale left %v", c.err, left)
+		}
 	}
 }
 
