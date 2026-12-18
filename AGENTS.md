@@ -16,7 +16,9 @@ on M2 Max (SD1.5 + Animagine XL / SDXL, q8_0, LCM-LoRA, NoobAI v-pred). v-predic
 is wired via the profile (`--prediction eps|v|auto` overrides). Civitai downloads,
 **multi-component models** (FLUX / SD3.5 / Z-Image / **Anima**; resumable/retrying
 downloads; a component field may use a `civitai:<versionId>` ref to pair a Civitai-hosted
-DiT with shared HF encoders/VAE — e.g. `anima-yume`, `nova-anime-am`), and **ControlNet**
+DiT with shared HF encoders/VAE — e.g. `anima-yume`, `nova-anime-am`; the 40-block
+`anima-gem` loads as the same arch because sd.cpp reads Anima's block count from the
+weights), and **ControlNet**
 (`--control-net`/`--control`/`--canny` via `preprocess_canny`) are all wired and
 verified E2E. ControlNet is verified for **SD1.5** (`controlnet-canny-sd15`) **and
 SDXL** (`controlnet-canny-sdxl`) — the vendored sd.cpp (upstream #1752) converts

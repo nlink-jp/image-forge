@@ -94,6 +94,8 @@ func TestBaseModelLicenseFlags(t *testing.T) {
 		// catalog used to read NVIDIA's Open Model License off the Cosmos base
 		// model and report "commercial OK" — and this line pinned the mistake.
 		"anima-turbo": {catalog.LicenseNonCommercial, catalog.LicenseAttribution},
+		// A Derivative of CircleStone's Anima under the same licence.
+		"anima-gem": {catalog.LicenseNonCommercial, catalog.LicenseAttribution},
 		// Permissive base models carry no flags.
 		"z-image-turbo":    nil, // Apache-2.0 (Tongyi-MAI/Z-Image)
 		"flux1-schnell":    nil,

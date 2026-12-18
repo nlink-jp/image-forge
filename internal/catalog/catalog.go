@@ -562,6 +562,37 @@ func Default() []Entry {
 			Notes: "Anima-based anime model (Nova Anime AM by Crody, Civitai). Multi-component: single-file Civitai DiT + the shared Qwen3-0.6B encoder + Qwen-Image VAE. Explicit-capable. Needs CIVITAI_TOKEN.",
 		},
 		{
+			// A 2.9B Anima: Gazingstars123/Anima-2.9B grew the DiT from 28 to 40
+			// blocks, and Anima-Gem post-trains that. The tensor layout is the
+			// Civitai Anima one (`net.*`, llm_adapter bundled) with 12 more blocks,
+			// and sd.cpp reads the block count from the weights (AnimaConfig::
+			// detect_from_weights), so it loads as plain VERSION_ANIMA — verified
+			// E2E: `anima: num_layers = 40`, no unknown tensors. Same shared Qwen3
+			// encoder and Qwen-Image VAE as every other Anima entry.
+			//
+			// The file is pinned to v1.1: the repo keeps v1 beside it and the
+			// author is training a v2, so a moving name would change the model
+			// under an existing install.
+			Name: "anima-gem", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "CircleStone Labs Non-Commercial License v1.2 (a Derivative of CircleStone's Anima): the weights are for non-commercial, non-production use; generated outputs may be used commercially (§2.e); the attribution notice must travel with any copy or derivative. The model card adds that, as a derivative of nvidia/Cosmos-Predict2-2B-Text2Image, the weights are also subject to the NVIDIA Open Model License",
+			LicenseSource: "zamay/Anima-Gem-2.9B card + LICENSE.md (byte-identical to circlestone-labs/Anima LICENSE.md); the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as Anima-2.9B (Gazingstars123) and Anima-Gem-2.9B (zamay).",
+			// Measured: 7.9 GB peak footprint at 1152x896 (DiT 5.6 GB + encoder
+			// 1.1 GB + VAE 0.2 GB resident), about 1.35x the time of the 2B
+			// anima-yume at the same settings.
+			MinRAMGB: 16, RecRAMGB: 32,
+			// Not distilled: the card's recommended CFG 3.5-5 / 28-50 steps; its
+			// benchmarks run at CFG 4.5 / 28 steps.
+			Steps: 28, CFG: 4.5,
+			Source: Source{
+				DiffusionModel: "zamay/Anima-Gem-2.9B/Anima-Gem-2.9B-v1.1.safetensors",
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "Anima-Gem-2.9B v1.1 (zamay, Hugging Face): pure-2D anime / illustration, post-trained on Anima-2.9B, the 40-block layer expansion of CircleStone's Anima. Multi-component: 5.8 GB DiT + the shared Qwen3-0.6B encoder + Qwen-Image VAE. NOT distilled — the profile sets CFG 4.5 / 28 steps. The card recommends a negative prompt (e.g. \"worst quality, low quality, watermark, signature, text, 3d, 2.5d, bad anatomy, bad hands\") and --scheduler sgm_uniform, and warns that short prompts drift to light, plain backgrounds — describe the background and lighting.",
+		},
+		{
 			Name: "realesrgan-x4plus", Kind: KindUpscaler,
 			Rating: profile.RatingSafe, License: "BSD-3-Clause",
 			LicenseSource: "github.com/xinntao/Real-ESRGAN",

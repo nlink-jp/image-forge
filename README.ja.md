@@ -375,6 +375,35 @@ image-forge gen -m qwen-image-2.1 -o cat.png \
     -p "fusal style. A girl with long silver hair on a seaside road at dusk, anime illustration"
   ```
 
+### Anima-Gem-2.9B
+
+```sh
+image-forge models pull anima-gem     # 約 7.3 GB: DiT 5.8 GB ＋ 共通の Qwen3-0.6B エンコーダと Qwen-Image VAE
+image-forge gen -m anima-gem -W 1152 -H 896 --scheduler sgm_uniform -o ride.png \
+  -p "1girl, solo, cycling, countryside road, bright blue sky, crisp summer clouds, pure 2D anime illustration, detailed background" \
+  -n "worst quality, low quality, watermark, signature, text, 3d, 2.5d, bad anatomy, bad hands"
+```
+
+- **2.9B の Anima。** CircleStone の Anima のブロックを 28 から 40 に増やした
+  Anima-2.9B を、さらに追加学習したもの。ほかの Anima エントリは 2B だが、
+  これも同じ `anima` アーキテクチャとして読み込まれる（ブロック数は重みから
+  読み取る）。エンコーダと VAE はほかの Anima エントリと共通なので、どれかを
+  入れてあれば DiT だけをダウンロードする。
+- **蒸留モデルではない。** プロファイルは CFG 4.5・28 ステップに設定してある。
+  モデルカードがベンチマークに使った値である（推奨は CFG 3.5〜5・28〜50 ステップ）。
+  ネガティブプロンプトを使うこと。カードは `--scheduler sgm_uniform` を勧めている。
+- **場面を書き込む。** カードによれば、短いプロンプトでは明るく簡素な背景に
+  寄る。背景・光・色合いを書くこと。
+- **重みは非商用。** CircleStone Labs Non-Commercial License v1.2 —— 重みは
+  非商用・非本番の利用に限られ、生成した画像は商用に使ってよい。カードは
+  基盤モデル Cosmos の NVIDIA Open Model License にも服すると書いている。
+  条項と帰属表示は `models list` に出る。
+- **v1.1 に固定してある。** リポジトリには v1 も残っており、作者は v2 を
+  作っている。カタログは v1.1 のファイルを名前で取るので、入れたモデルが
+  知らないうちに変わることはない。
+- **負荷。** M2 Max で 1152x896・28 ステップの 1 枚に約 5 分半（同じ設定の 2B の
+  `anima-yume` の約 1.35 倍）、メモリの最大使用量は約 8 GB。
+
 ## 設定
 
 - **データディレクトリ**: `$IMAGE_FORGE_HOME`（既定 `~/.local/share/image-forge`）に

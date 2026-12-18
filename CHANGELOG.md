@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`anima-gem`** — Anima-Gem-2.9B v1.1, a pure-2D anime model post-trained
+  on Anima-2.9B, the 40-block layer expansion of CircleStone's Anima. It
+  loads as the existing `anima` architecture and shares the other Anima
+  entries' encoder and VAE, so only its 5.8 GB DiT is new. Not distilled:
+  the profile sets CFG 4.5 / 28 steps. Non-commercial weights under the
+  CircleStone licence; the file is pinned to v1.1. About 5.5 minutes for a
+  1152x896 render on an M2 Max.
+
 ## [0.33.0] - 2026-11-29
 
 ### Changed

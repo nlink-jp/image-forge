@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -384,6 +385,48 @@ func TestAnimaCivitaiComponentEntries(t *testing.T) {
 		if !e.NeedsOptIn() {
 			t.Errorf("%s: NSFW-capable Civitai anime model should require the opt-in", name)
 		}
+	}
+}
+
+// anima-gem is a 40-block Anima (the 2.9B layer expansion). What has to hold:
+// it pulls a pinned file — not a moving name — from Hugging Face, shares the
+// encoder and VAE of the 2B Anima entries (the expansion changed only the DiT),
+// overrides the turbo defaults (not distilled), and reports the weights'
+// CircleStone terms with the non-commercial flag, not the base model's.
+func TestAnimaGemEntry(t *testing.T) {
+	e, ok := Find("anima-gem")
+	if !ok {
+		t.Fatal("anima-gem not in catalog")
+	}
+	if e.Arch != profile.ArchAnima {
+		t.Errorf("arch = %q, want anima", e.Arch)
+	}
+	if !e.IsMultiComponent() {
+		t.Error("should be multi-component (has a DiffusionModel)")
+	}
+	if got, want := e.Source.DiffusionModel, "zamay/Anima-Gem-2.9B/Anima-Gem-2.9B-v1.1.safetensors"; got != want {
+		t.Errorf("DiffusionModel = %q, want the pinned v1.1 file %q", got, want)
+	}
+	turbo, ok := Find("anima-turbo")
+	if !ok {
+		t.Fatal("anima-turbo not in catalog")
+	}
+	if e.Source.LLM != turbo.Source.LLM || e.Source.VAE != turbo.Source.VAE {
+		t.Errorf("encoder/VAE = %q/%q, want the shared Anima ones %q/%q",
+			e.Source.LLM, e.Source.VAE, turbo.Source.LLM, turbo.Source.VAE)
+	}
+	p := e.Profile()
+	if p.CFG != 4.5 || p.Steps != 28 {
+		t.Errorf("profile cfg/steps = %v/%d, want 4.5/28 (the card's benchmark settings)", p.CFG, p.Steps)
+	}
+	if !strings.HasPrefix(e.License, "CircleStone Labs Non-Commercial License") {
+		t.Errorf("License must lead with the weights' terms: %q", e.License)
+	}
+	if !slices.Contains(e.LicenseFlags, LicenseNonCommercial) || !slices.Contains(e.LicenseFlags, LicenseAttribution) {
+		t.Errorf("flags = %v, want non-commercial and attribution", e.LicenseFlags)
+	}
+	if !strings.Contains(e.Attribution, "CircleStone Labs LLC") {
+		t.Errorf("Attribution must carry CircleStone's notice: %q", e.Attribution)
 	}
 }
 

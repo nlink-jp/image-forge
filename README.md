@@ -412,6 +412,36 @@ image-forge gen -m qwen-image-2.1 -o cat.png \
     -p "fusal style. A girl with long silver hair on a seaside road at dusk, anime illustration"
   ```
 
+### Anima-Gem-2.9B
+
+```sh
+image-forge models pull anima-gem     # ~7.3 GB: 5.8 GB DiT + the shared Qwen3-0.6B encoder and Qwen-Image VAE
+image-forge gen -m anima-gem -W 1152 -H 896 --scheduler sgm_uniform -o ride.png \
+  -p "1girl, solo, cycling, countryside road, bright blue sky, crisp summer clouds, pure 2D anime illustration, detailed background" \
+  -n "worst quality, low quality, watermark, signature, text, 3d, 2.5d, bad anatomy, bad hands"
+```
+
+- **A 2.9B Anima.** It is post-trained on Anima-2.9B, which grew CircleStone's
+  Anima from 28 to 40 transformer blocks. The other Anima entries are 2B; this
+  one loads as the same `anima` architecture (the block count is read from the
+  weights). The encoder and VAE are the ones the other Anima entries use, so
+  if one is installed only the DiT is downloaded.
+- **Not distilled.** The profile sets CFG 4.5 and 28 steps, the settings the
+  model card benchmarks at (it recommends CFG 3.5-5 and 28-50 steps). Use a
+  negative prompt; the card recommends `--scheduler sgm_uniform`.
+- **Describe the scene.** The card warns that short prompts drift to light,
+  plain backgrounds: name the background, the lighting and the palette.
+- **Non-commercial weights.** CircleStone Labs Non-Commercial License v1.2 —
+  the weights are for non-commercial, non-production use; generated images may
+  be used commercially. The card adds the NVIDIA Open Model License of the
+  Cosmos base model. `models list` shows the terms and the attribution notice.
+- **Pinned to v1.1.** The repository also keeps v1, and its author is working
+  on a v2; the catalog downloads the v1.1 file by name, so an installed model
+  does not change under you.
+- **Cost.** On an M2 Max a 1152x896, 28-step render takes about 5.5 minutes
+  (about 1.35x the 2B `anima-yume` at the same settings) with a peak footprint
+  of about 8 GB.
+
 ## Configuration
 
 - **Data directory**: `$IMAGE_FORGE_HOME` (default `~/.local/share/image-forge`)
