@@ -77,7 +77,7 @@ fp16-fix VAE.
 | `--control-net <name\|path>` `--control <image>` | ControlNet: steer generation by a control image (add `--control-strength`, and `--canny` to edge-preprocess). **Changing the ControlNet reloads the base model** |
 | `--guidance` | Flux distilled guidance scale (**flux1-dev**; default 3.5). Higher = closer to the prompt. The single most important knob for flux1-dev |
 | `--flow-shift` | flow-matching timestep shift (Flux / SD3.5; default: model) |
-| `--slg-scale` | skip-layer guidance for DiT models (**SD3.5**): 0 = off, ~2.5 is a good SD3.5 value (skips layers 7–9) |
+| `--slg-scale` | skip-layer guidance for **SD3.5**: 0 = off, ~2.5 is a good value (skips layers 7–9). Text-to-image only: refused with `--init`/`--mask`, ControlNet, hires.fix, or a model that is not SD3.5 |
 | `--img-cfg` | separate image CFG for img2img / instruct edits (default: same as `--cfg`) |
 | `--hires auto\|on\|off` | hires.fix (generate → upscale → a 2nd img2img pass for detail). `auto` (default) follows the model profile; `on`/`off` force it |
 | `--hires-scale` `--hires-denoise` `--hires-upscaler latent\|lanczos\|nearest\|model` `--hires-model <name\|path>` | fine-tune hires (defaults: scale 1.5, denoise 0.5; upscaler from the profile, else config `[hires] upscaler` — `auto`: an ESRGAN (`[upscaler] default_model`, or the only one installed), else latent) |
@@ -487,10 +487,13 @@ make build-engine   # full binary with the sd.cpp runtime
 make test           # go test (third_party excluded)
 make vet
 make verify-vendor   # the vendored runtime is the pinned upstream plus third_party/patches
+make test-engine     # engine tests against the linked runtime (see the Makefile)
 ```
 
 The bundled stable-diffusion.cpp is built from a pinned upstream commit plus the
-patches in `third_party/patches/` ([ADR-0011](docs/en/adr/0011-vendored-patch-fp8-metal.md)).
+patches in `third_party/patches/` ([ADR-0011](docs/en/adr/0011-vendored-patch-fp8-metal.md),
+[ADR-0014](docs/en/adr/0014-sdcpp-options-api-and-dgl.md)). `make deps` compiles it
+with 4 parallel jobs; set `SD_JOBS` to change that.
 
 Part of **util-series**. See [AGENTS.md](AGENTS.md) for structure and gotchas,
 [docs/en/adding-a-model.md](docs/en/adding-a-model.md) to add a catalog model, and

@@ -1,7 +1,10 @@
 # ADR-0011: 同梱 ggml にパッチを当て、Metal が FP8 の行列積を断るようにする
 
-- Status: Accepted
+- Status: Accepted。パッチは [ADR-0014](0014-sdcpp-options-api-and-dgl.ja.md) で `F8_E5M2` だけに縮めた
 - Date: 2026-11-13
+
+> `master-1258` から、ggml は Metal 上の `F8_E4M3` を自身で断る。パッチが断るのは `F8_E5M2` だけに
+> なった。対象は行列積と行の取り出しで、上流が E4M3 を断る 2 か所と同じである。
 
 ## Context
 

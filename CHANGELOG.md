@@ -6,6 +6,28 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The engine is stable-diffusion.cpp `master-1258`** (from `master-1090`),
+  with its rewritten options-and-DGL API
+  ([ADR-0014](docs/en/adr/0014-sdcpp-options-api-and-dgl.md)). It brings
+  upstream's fixes to hires.fix, Z-Image detection, prompt escapes, LoRAs and
+  VAE encoding, faster Metal kernels, and the base the new model families
+  need. Measured on an M2 Max: SDXL renders the same pixels as v0.34.0;
+  `noobai-xl-vpred`, which gave a red field at its defaults, now renders
+  properly. Models now load on the first render instead of when a session
+  opens, and stay loaded for the next ones.
+- **`--slg-scale` is SD3.5 text-to-image only.** sd.cpp dropped skip-layer
+  guidance from its API; image-forge now runs it as a DGL program, with the
+  same layers (7–9) and step window as before, LoRAs and batches. SLG together
+  with `--init`/`--mask`, ControlNet or hires.fix, or on a model that is not
+  SD3.5, is refused with an error that says so. The same applies to `serve`
+  and the MCP `generate` tool.
+- **`make deps` compiles with 4 parallel jobs** (`SD_JOBS` to change it)
+  instead of one per core, and leaves out WebP/WebM support, which image-forge
+  does not use. `make test-engine` runs the engine's tests against the linked
+  runtime.
+
 ### Fixed
 
 - **`models pull` no longer reuses a different file that has the same name.**
@@ -18,6 +40,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   against that hash before it is installed. A mismatch removes the partial
   file and stops the pull rather than installing it. Files a source gives
   no hash for (small files kept in git, plain URLs) are handled as before.
+- **ggml's Metal start-up messages no longer flood stderr.** The new runtime
+  logs about fifty debug lines when the GPU starts; they now pass through the
+  same warnings-and-errors filter as sd.cpp's own log.
 - **Two catalog sources point at their repositories' current names.**
   Comfy-Org renamed `z_image_turbo` to `Z-Image-Turbo` and
   `stable-diffusion-3.5-fp8` to `stable-diffusion-3.5`. Hugging Face still

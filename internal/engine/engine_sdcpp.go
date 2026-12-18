@@ -4,6 +4,7 @@ package engine
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../third_party/stable-diffusion.cpp/include
+#cgo CFLAGS: -I${SRCDIR}/../../third_party/stable-diffusion.cpp/ggml/include
 #cgo LDFLAGS: ${SRCDIR}/../../third_party/stable-diffusion.cpp/build/libstable-diffusion.a
 #cgo LDFLAGS: ${SRCDIR}/../../third_party/stable-diffusion.cpp/build/ggml/src/libggml.a
 #cgo LDFLAGS: ${SRCDIR}/../../third_party/stable-diffusion.cpp/build/ggml/src/libggml-cpu.a
@@ -12,50 +13,81 @@ package engine
 #cgo LDFLAGS: ${SRCDIR}/../../third_party/stable-diffusion.cpp/build/ggml/src/libggml-base.a
 #cgo LDFLAGS: -lc++ -framework Foundation -framework Metal -framework MetalKit -framework Accelerate
 #include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
 #include <stable-diffusion.h>
+#include <ggml.h>
 
-// Bridge so the Go-exported progress callback can be registered as a C function
-// pointer of the exact sd_progress_cb_t signature.
-extern void goProgress(int step, int steps, float t, void* data);
-static void ifg_set_progress(void* data) { sd_set_progress_callback(goProgress, data); }
-
-// Generation events name the stage and count sampling passes; the older
-// callback above counts tiles as steps too. A render reports through these
-// and leaves the older one silent. sd.cpp's strings live only for the call,
-// and may be NULL.
+// Progress: since master-1258 a context (and an upscaler) carries its own
+// generation-progress callback. Only a "sampling" event says which sampling
+// pass it belongs to; the others are passed on with pass -1. With data NULL
+// the event is dropped: the callback stays registered between renders so that
+// sd.cpp never falls back to printing its own progress bar on stdout, which is
+// the MCP channel.
 extern void goGenProgress(char* stage, char* detail, int pass, int64_t completed, int64_t total, void* data);
-static void ifg_gen_progress(const sd_generation_progress_t* p, void* data) {
+static void ifg_progress(const sd_generation_progress_t* p, void* data) {
+	if (data == NULL) return;
+	int pass = -1;
+	if (p->stage && strcmp(p->stage, "sampling") == 0 && p->stage_data)
+		pass = ((const sd_sampling_progress_t*)p->stage_data)->sample_pass;
 	goGenProgress((char*)(p->stage ? p->stage : ""), (char*)(p->detail ? p->detail : ""),
-	              p->sample_pass, p->completed, p->total, data);
+	              pass, p->completed, p->total, data);
 }
-static void ifg_set_gen_progress(sd_ctx_t* ctx, void* data) { sd_set_generation_progress_callback(ctx, ifg_gen_progress, data); }
-static void ifg_clear_gen_progress(sd_ctx_t* ctx) { sd_set_generation_progress_callback(ctx, NULL, NULL); }
-
-// A no-op progress callback keeps sd.cpp's built-in progress printer SILENT.
-// With NO callback registered, sd.cpp printf's a "|####| N/M - X MB/s" bar to
-// stdout — notably during model load in new_sd_ctx (before Render sets the real
-// callback). That is invisible in a TTY (it's a \r-updated line that flashes by)
-// but is preserved verbatim on a pipe, corrupting machine stdout consumers such
-// as the MCP JSON-RPC stream. Registering a no-op makes sd.cpp route progress to
-// the callback (which discards) instead of printing. We keep this installed
-// whenever we are not actively rendering, so sd_progress_cb is never NULL.
-static void ifg_noop_progress(int step, int steps, float t, void* data) { (void)step; (void)steps; (void)t; (void)data; }
-static void ifg_silence_progress(void)   { sd_set_progress_callback(ifg_noop_progress, NULL); }
+static sd_progress_options_t ifg_quiet(void) {
+	sd_progress_options_t o;
+	memset(&o, 0, sizeof o); // console_progress off, previews off
+	return o;
+}
+static sd_status_t ifg_ctx_progress(sd_ctx_t* ctx, void* data) {
+	sd_progress_options_t o = ifg_quiet();
+	return sd_ctx_set_progress_callback(ctx, ifg_progress, data, &o);
+}
+static sd_status_t ifg_upscaler_progress(sd_upscaler_t* u, void* data) {
+	sd_progress_options_t o = ifg_quiet();
+	return sd_upscaler_set_progress_callback(u, ifg_progress, data, &o);
+}
 
 // sd.cpp drops every log line — its own and ggml's, errors included — unless a
 // log callback is registered. Without one a failed load or a backend abort
 // leaves no reason behind. Forward warnings and errors to stderr (never stdout:
 // that is the machine channel); ifg_log_min lowers the threshold for debugging.
-#include <stdio.h>
 static int ifg_log_min = SD_LOG_WARN;
 static void ifg_log(enum sd_log_level_t level, const char* text, void* data) {
 	(void)data;
 	if ((int)level < ifg_log_min || text == NULL) return;
 	fputs(text, stderr);
 }
+// ggml logs on its own until sd.cpp hooks it, which happens only once a model
+// runtime exists: the Metal device's start-up (some 50 DEBUG lines since
+// master-1258) would reach stderr unfiltered. Route ggml through the same
+// threshold from the start. A CONT line continues the previous one's level.
+static int ifg_ggml_last = GGML_LOG_LEVEL_DEBUG;
+static void ifg_ggml_log(enum ggml_log_level level, const char* text, void* data) {
+	(void)data;
+	if (level == GGML_LOG_LEVEL_CONT) level = (enum ggml_log_level)ifg_ggml_last;
+	else ifg_ggml_last = level;
+	int min = ifg_log_min == SD_LOG_DEBUG ? GGML_LOG_LEVEL_DEBUG : GGML_LOG_LEVEL_WARN;
+	if ((int)level < min || text == NULL) return;
+	fputs(text, stderr);
+}
 static void ifg_install_log(int verbose) {
 	ifg_log_min = verbose ? SD_LOG_DEBUG : SD_LOG_WARN;
-	sd_set_log_callback(ifg_log, NULL);
+	ggml_log_set(ifg_ggml_log, NULL);
+	sd_set_log_callback(ifg_log, NULL, false);
+}
+
+// The DGL input binding holds a union, which cgo cannot assign: set it here.
+static void ifg_dgl_string(sd_dgl_input_t* in, const char* name, const char* value) {
+	memset(in, 0, sizeof *in);
+	in->name = name;
+	in->kind = SD_DGL_INPUT_STRING;
+	in->value.string = value;
+}
+static void ifg_dgl_tensor(sd_dgl_input_t* in, const char* name, const sd_tensor_t* value) {
+	memset(in, 0, sizeof *in);
+	in->name = name;
+	in->kind = SD_DGL_INPUT_TENSOR;
+	in->value.tensor = value;
 }
 */
 import "C"
@@ -68,8 +100,10 @@ import (
 	_ "image/jpeg" // register JPEG decoder for init images
 	_ "image/png"  // register PNG decoder for init images (encoding is done by encodePNGWithText)
 	"os"
+	"regexp"
+	"runtime"
 	"runtime/cgo"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -90,27 +124,123 @@ func installLog() {
 	})
 }
 
-// quantTypes maps CLI quant names to sd.cpp weight types.
-// slgSD35Layers is the standard set of transformer layers skip-layer guidance
-// skips for SD3.5 ([7,8,9]). A package-level array so its address is stable when
-// passed to sd.cpp during a Render (generate_image reads it, never retains it).
-var slgSD35Layers = [3]C.int{7, 8, 9}
+// lastError is sd.cpp's thread-local diagnostic. It must be read on the OS
+// thread that made the failing call, before another API call. Go may move a
+// goroutine between threads from one cgo call to the next, so every entry
+// point that reads it (Open, Render, Upscale, Quantize) holds its thread with
+// lockThread for its whole run.
+func lastError() string {
+	if s := C.GoString(C.sd_get_last_error()); s != "" {
+		return s
+	}
+	return "no detail"
+}
 
-var quantTypes = map[string]C.enum_sd_type_t{
-	"q8_0": C.SD_TYPE_Q8_0, "q5_0": C.SD_TYPE_Q5_0, "q5_1": C.SD_TYPE_Q5_1,
-	"q4_0": C.SD_TYPE_Q4_0, "q4_1": C.SD_TYPE_Q4_1,
-	"q2_k": C.SD_TYPE_Q2_K, "q3_k": C.SD_TYPE_Q3_K, "q4_k": C.SD_TYPE_Q4_K,
-	"q5_k": C.SD_TYPE_Q5_K, "q6_k": C.SD_TYPE_Q6_K,
-	"f16": C.SD_TYPE_F16, "f32": C.SD_TYPE_F32,
+// lockThread pins the calling goroutine to its OS thread; call the returned
+// func when the entry point returns.
+func lockThread() func() {
+	runtime.LockOSThread()
+	return runtime.UnlockOSThread
+}
+
+func statusErr(st C.sd_status_t, what string) error {
+	if st == C.SD_STATUS_OK {
+		return nil
+	}
+	if st == C.SD_STATUS_CANCELLED {
+		return context.Canceled
+	}
+	return fmt.Errorf("sdcpp: %s: %s", what, lastError())
+}
+
+// opts wraps one sd.cpp option object. Each setter's failure is kept (the
+// first one), never ignored: a rejected value means sd.cpp would have run with
+// a different one.
+type opts struct {
+	p   *C.sd_opt_t
+	err error
+}
+
+func (o *opts) check(st C.sd_status_t, key string) {
+	if st != C.SD_STATUS_OK && o.err == nil {
+		o.err = fmt.Errorf("sdcpp: option %s: %s", key, lastError())
+	}
+}
+
+func (o *opts) str(key, v string) {
+	ck, cv := C.CString(key), C.CString(v)
+	defer C.free(unsafe.Pointer(ck))
+	defer C.free(unsafe.Pointer(cv))
+	o.check(C.sd_opt_set_string(o.p, ck, cv), key)
+}
+
+func (o *opts) int(key string, v int64) {
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_set_int(o.p, ck, C.int64_t(v)), key)
+}
+
+func (o *opts) float(key string, v float64) {
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_set_float(o.p, ck, C.double(v)), key)
+}
+
+func (o *opts) bool(key string, v bool) {
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_set_bool(o.p, ck, C.bool(v)), key)
+}
+
+// tensor sets an image; sd.cpp retains its own reference, so the caller frees
+// its handle when the call returns.
+func (o *opts) tensor(key string, t *C.sd_tensor_t) {
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_set_tensor(o.p, ck, t), key)
+}
+
+// loras sets the LoRA list. sd.cpp copies the paths; the array and strings
+// live in C memory for the call (a Go array of structs holding C pointers is
+// fine to pass, but keeping it in C keeps the cgo pointer rules out of it).
+func (o *opts) loras(key string, ls []LoRA) {
+	if len(ls) == 0 {
+		return
+	}
+	n := len(ls)
+	arr := (*C.sd_lora_t)(C.calloc(C.size_t(n), C.size_t(unsafe.Sizeof(C.sd_lora_t{}))))
+	defer C.free(unsafe.Pointer(arr))
+	slot := unsafe.Slice(arr, n)
+	for i, l := range ls {
+		cp := C.CString(l.Path)
+		defer C.free(unsafe.Pointer(cp))
+		slot[i].path = cp
+		slot[i].multiplier = C.float(l.Weight)
+	}
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_set_loras(o.p, ck, arr, C.size_t(n)), key)
+}
+
+func (o *opts) unset(key string) {
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_unset(o.p, ck), key)
+}
+
+func (o *opts) free() {
+	C.sd_opt_free(o.p)
+	o.p = nil
 }
 
 // Quantize converts a model to a GGUF of the given quant type (e.g. "q8_0",
 // "q4_k"), optionally baking in a VAE.
 func Quantize(inputPath, vaePath, outputPath, quantType string) error {
-	t, ok := quantTypes[strings.ToLower(quantType)]
+	t, ok := sdType(quantType)
 	if !ok {
 		return fmt.Errorf("sdcpp: unknown quant type %q", quantType)
 	}
+	defer lockThread()()
 	installLog()
 	// sd.cpp's convert wraps these in std::string, so they must not be NULL —
 	// pass empty C strings when absent.
@@ -128,129 +258,126 @@ func Quantize(inputPath, vaePath, outputPath, quantType string) error {
 	return nil
 }
 
-// Info returns build/system info from the linked stable-diffusion.cpp runtime.
-func Info() string {
-	return "engine: stable-diffusion.cpp — " + C.GoString(C.sd_get_system_info())
+// sdType is the sd.cpp type for a weight-type name image-forge accepts,
+// found by ggml's name so the table is not repeated here.
+func sdType(name string) (C.enum_sd_type_t, bool) {
+	g, ok := ggmlTypeName(name)
+	if !ok {
+		return 0, false
+	}
+	for i := 0; i < int(C.SD_TYPE_COUNT); i++ {
+		if C.GoString(C.sd_type_name(C.enum_sd_type_t(i))) == g {
+			return C.enum_sd_type_t(i), true
+		}
+	}
+	return 0, false
 }
 
-// Open loads a model into a resident context. The heavy cost (model read + Metal
-// init) is paid here once; Render reuses it.
+// Info returns build/system info from the linked stable-diffusion.cpp runtime.
+func Info() string {
+	installLog() // the system info starts the Metal device, which logs
+	return "engine: stable-diffusion.cpp " + C.GoString(C.sd_version()) + " — " + C.GoString(C.sd_get_system_info())
+}
+
+// Open configures a context for a model. sd.cpp loads the weights on the first
+// render and keeps them for the next ones; Open only checks that the files
+// describe an image model, which sd.cpp can tell without reading the weights.
 func Open(p OpenParams) (Session, error) {
 	if p.ModelPath == "" && p.DiffusionModel == "" {
 		return nil, errors.New("sdcpp: a model path or diffusion model is required")
 	}
+	defer lockThread()()
 	installLog()
-	var cp C.sd_ctx_params_t
-	C.sd_ctx_params_init(&cp)
+	o := &opts{p: C.sd_ctx_opt_create()}
+	if o.p == nil {
+		return nil, errors.New("sdcpp: out of memory")
+	}
+	defer o.free()
 
-	// LoRA application mode. sd.cpp's LORA_APPLY_AUTO picks "immediately" for
-	// non-quantized weights, which merges the LoRA into the model params up front
-	// (ModelManager::apply_loras_to_params). That path segfaults on some LoRAs
-	// (e.g. UNet-only SDXL LCM-LoRAs). at_runtime applies the LoRA during the
-	// forward pass instead, which is robust; the cost is per-step compute rather
-	// than a one-off merge. Correctness over speed.
-	cp.lora_apply_mode = C.LORA_APPLY_AT_RUNTIME
+	// LoRA application mode. sd.cpp's auto merges a LoRA into unquantized
+	// weights up front; that path crashed on some LoRAs (UNet-only SDXL
+	// LCM-LoRAs) before. forward applies it in the forward pass instead:
+	// correctness over speed.
+	o.str("lora_apply_mode", "forward")
 
-	// Flash attention: sd.cpp's --fa (all attention) + --diffusion-fa (the
-	// diffusion model's spatial attention, the biggest saving). One toggle drives
-	// both — a large attention-memory reduction on the 16 GB baseline.
-	cp.flash_attn = C.bool(p.FlashAttn)
-	cp.diffusion_flash_attn = C.bool(p.FlashAttn)
+	// Flash attention for every module, on or off as asked. Set explicitly:
+	// left alone, sd.cpp turns it on for Metal by itself since master-1258.
+	if p.FlashAttn {
+		o.str("flash_attn_mode", "on")
+	} else {
+		o.str("flash_attn_mode", "off")
+	}
 
-	// Load-time weight quantization: quantize the checkpoint's weights to WType as
-	// they're read, so a big f16 model fits without a pre-converted GGUF. Empty
-	// leaves the default (SD_TYPE_COUNT = keep original). Unknown types are rejected
-	// by the caller; guard here too so a bad value can't silently mis-quantize.
+	// Load-time weight quantization, in ggml's spelling (q4_k -> q4_K).
 	if p.WType != "" {
-		if t, ok := quantTypes[strings.ToLower(p.WType)]; ok {
-			cp.wtype = t
+		t, ok := ggmlTypeName(p.WType)
+		if !ok {
+			return nil, fmt.Errorf("sdcpp: unknown weight type %q", p.WType)
 		}
+		o.str("wtype", t)
 	}
 
-	// Set each non-empty path; the CStrings must outlive new_sd_ctx, so free them
-	// only after it returns.
-	var frees []unsafe.Pointer
-	set := func(s string) *C.char {
-		if s == "" {
-			return nil
+	for _, kv := range [][2]string{
+		{"model_path", p.ModelPath}, {"diffusion_model_path", p.DiffusionModel},
+		{"clip_l_path", p.ClipL}, {"clip_g_path", p.ClipG}, {"t5xxl_path", p.T5XXL},
+		{"llm_path", p.LLM}, {"vae_path", p.VAEPath}, {"control_net_path", p.ControlNet},
+	} {
+		if kv[1] != "" {
+			o.str(kv[0], kv[1])
 		}
-		c := C.CString(s)
-		frees = append(frees, unsafe.Pointer(c))
-		return c
 	}
-	defer func() {
-		for _, f := range frees {
-			C.free(f)
-		}
-	}()
-
-	cp.model_path = set(p.ModelPath)
-	cp.diffusion_model_path = set(p.DiffusionModel)
-	cp.clip_l_path = set(p.ClipL)
-	cp.clip_g_path = set(p.ClipG)
-	cp.t5xxl_path = set(p.T5XXL)
-	cp.llm_path = set(p.LLM)
-	cp.vae_path = set(p.VAEPath)
-	cp.control_net_path = set(p.ControlNet)
-
-	// Empty prediction leaves the init default (PREDICTION_COUNT = auto-detect);
-	// "v" forces v-prediction for models sd.cpp can't auto-detect.
+	// "" leaves auto-detection; "v" forces v-prediction for models sd.cpp
+	// cannot detect.
 	if p.Prediction != "" {
-		cPred := C.CString(p.Prediction)
-		cp.prediction = C.str_to_prediction(cPred)
-		C.free(unsafe.Pointer(cPred))
+		o.str("prediction", p.Prediction)
+	}
+	if o.err != nil {
+		return nil, o.err
 	}
 
-	// Silence sd.cpp's built-in stdout progress bar during the model read: with a
-	// callback registered (here a no-op), sd.cpp routes load progress to it rather
-	// than printf-ing "|####| MB/s" to stdout. Render swaps in the real event
-	// callback for generation, then restores the no-op.
-	C.ifg_silence_progress()
-
-	ctx := C.new_sd_ctx(&cp)
-	if ctx == nil {
+	var ctx *C.sd_ctx_t
+	if err := statusErr(C.sd_ctx_create(o.p, &ctx), "create context"); err != nil {
+		return nil, err
+	}
+	s := &sdSession{ctx: ctx, open: p}
+	// Registered from the start, with no sink: sd.cpp then never prints its own
+	// progress to stdout, model loading included.
+	if err := statusErr(C.ifg_ctx_progress(ctx, nil), "progress callback"); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if !bool(C.sd_ctx_supports_image_generation(ctx)) {
+		msg := lastError()
+		s.Close()
 		name := p.ModelPath
 		if name == "" {
 			name = p.DiffusionModel
 		}
-		return nil, fmt.Errorf("sdcpp: failed to load model %q", name)
+		return nil, fmt.Errorf("sdcpp: %q is not an image model sd.cpp can load: %s", name, msg)
 	}
-	return &sdSession{ctx: ctx}, nil
+	s.version = C.GoString(C.sd_get_model_version_name(ctx))
+	return s, nil
 }
 
-type sdSession struct{ ctx *C.sd_ctx_t }
+type sdSession struct {
+	ctx     *C.sd_ctx_t
+	open    OpenParams
+	version string // sd.cpp's name for the model family, e.g. "SD3.x"
+}
 
 func (s *sdSession) Close() error {
 	if s.ctx != nil {
-		C.free_sd_ctx(s.ctx)
+		C.sd_ctx_free(s.ctx)
 		s.ctx = nil
 	}
 	return nil
 }
 
-// tileSink receives the older callback's tile counts (the standalone upscale).
-type tileSink struct {
-	events chan<- Event
-	tiles  tileProgress
-}
-
-//export goProgress
-func goProgress(step, steps C.int, t C.float, data unsafe.Pointer) {
-	if data == nil {
-		return
-	}
-	s, ok := cgo.Handle(data).Value().(*tileSink)
-	if !ok || s.events == nil {
-		return
-	}
-	p, msg := s.tiles.event(int(step), int(steps))
-	s.events <- Event{Kind: "progress", Progress: p, Message: msg}
-}
-
-// genSink receives a render's generation events.
+// genSink receives a render's (or an upscale's) progress events.
 type genSink struct {
 	events chan<- Event
 	plan   *generationProgress
+	tiles  *tileProgress // set for the standalone upscale, which counts tiles
 }
 
 //export goGenProgress
@@ -262,7 +389,15 @@ func goGenProgress(stage, detail *C.char, pass C.int, completed, total C.int64_t
 	if !ok || s.events == nil {
 		return
 	}
-	p, msg := s.plan.event(C.GoString(stage), C.GoString(detail), int(pass), int64(completed), int64(total))
+	var (
+		p   float64
+		msg string
+	)
+	if s.tiles != nil {
+		p, msg = s.tiles.event(int(completed), int(total))
+	} else {
+		p, msg = s.plan.event(C.GoString(stage), C.GoString(detail), int(pass), int64(completed), int64(total))
+	}
 	s.events <- Event{Kind: "progress", Progress: p, Message: msg}
 }
 
@@ -272,364 +407,423 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 	if s.ctx == nil {
 		return errors.New("sdcpp: session is closed")
 	}
+	defer lockThread()()
+	if req.SLGScale > 0 {
+		return s.renderSLG(ctx, req, events)
+	}
+	batch := max(req.Batch, 1)
 
-	var g C.sd_img_gen_params_t
-	C.sd_img_gen_params_init(&g)
+	o := &opts{p: C.sd_img_gen_opt_create()}
+	if o.p == nil {
+		return errors.New("sdcpp: out of memory")
+	}
+	defer o.free()
 
-	cPrompt := C.CString(req.Prompt)
-	defer C.free(unsafe.Pointer(cPrompt))
-	g.prompt = cPrompt
+	o.str("prompt", req.Prompt)
 	if req.Negative != "" {
-		cNeg := C.CString(req.Negative)
-		defer C.free(unsafe.Pointer(cNeg))
-		g.negative_prompt = cNeg
+		o.str("negative_prompt", req.Negative)
 	}
 	if req.ClipSkip > 0 {
-		g.clip_skip = C.int(req.ClipSkip)
+		o.int("clip_skip", int64(req.ClipSkip))
 	}
 	if req.Width > 0 {
-		g.width = C.int(req.Width)
+		o.int("width", int64(req.Width))
 	}
 	if req.Height > 0 {
-		g.height = C.int(req.Height)
+		o.int("height", int64(req.Height))
 	}
 	if req.Steps > 0 {
-		g.sample_params.sample_steps = C.int(req.Steps)
+		o.int("sample.steps", int64(req.Steps))
 	}
 	if req.CFG > 0 {
-		g.sample_params.guidance.txt_cfg = C.float(req.CFG)
+		o.float("sample.guidance.txt_cfg", req.CFG)
 	}
-	// Flow-matching / distilled guidance knobs (Flux & SD3.5). Each 0 leaves sd.cpp's
-	// default; sd.cpp ignores whichever don't apply to the loaded arch (distilled
-	// guidance & flow_shift are no-ops for SDXL/SD1.5; SLG is DiT-only).
+	// Flow-matching / distilled guidance knobs (Flux & SD3.5). Each 0 leaves
+	// sd.cpp's default; sd.cpp ignores whichever don't apply to the loaded arch.
 	if req.Guidance > 0 {
-		g.sample_params.guidance.distilled_guidance = C.float(req.Guidance)
+		o.float("sample.guidance.distilled_guidance", req.Guidance)
 	}
 	if req.FlowShift > 0 {
-		g.sample_params.flow_shift = C.float(req.FlowShift)
+		o.float("sample.flow_shift", req.FlowShift)
 	}
 	if req.ImgCFG > 0 {
-		g.sample_params.guidance.img_cfg = C.float(req.ImgCFG)
-	}
-	if req.SLGScale > 0 {
-		// Skip-layer guidance: enable at the standard SD3.5 skip layers [7,8,9];
-		// keep sd.cpp's layer_start/end defaults (0.01 / 0.2).
-		g.sample_params.guidance.slg.scale = C.float(req.SLGScale)
-		g.sample_params.guidance.slg.layers = &slgSD35Layers[0]
-		g.sample_params.guidance.slg.layer_count = C.size_t(len(slgSD35Layers))
+		o.float("sample.guidance.img_cfg", req.ImgCFG)
 	}
 	if req.Sampler != "" {
-		cs := C.CString(req.Sampler)
-		g.sample_params.sample_method = C.str_to_sample_method(cs)
-		C.free(unsafe.Pointer(cs))
+		o.str("sample.method", req.Sampler)
 	}
 	if req.Scheduler != "" {
-		cs := C.CString(req.Scheduler)
-		g.sample_params.scheduler = C.str_to_scheduler(cs)
-		C.free(unsafe.Pointer(cs))
+		o.str("sample.scheduler", req.Scheduler)
 	}
-	g.seed = C.int64_t(req.Seed)
-	batch := req.Batch
-	if batch < 1 {
-		batch = 1
-	}
-	g.batch_count = C.int(batch)
+	o.int("seed", req.Seed)
+	o.int("batch_count", int64(batch))
 
 	// VAE tiling: decode the final latent in overlapping tiles to cap VAE-decode
-	// memory at high resolution. sd_img_gen_params_init leaves tile_size/rel_size
-	// at 0 (sd.cpp then falls back to its built-in tile size) and target_overlap at
-	// 0.5, so flipping `enabled` is enough.
+	// memory at high resolution; sd.cpp's tile size and overlap defaults apply.
 	if req.VAETiling {
-		g.vae_tiling_params.enabled = C.bool(true)
+		o.bool("vae_tiling.enabled", true)
 	}
 
-	// hires.fix: start from sd.cpp's documented defaults, then enable + override
-	// only when the request asks for it. sd.cpp derives the target size from
-	// scale when target_width/height are 0, so setting scale is sufficient.
-	C.sd_hires_params_init(&g.hires)
+	// hires.fix: sd.cpp's documented defaults, overridden only where asked.
+	// sd.cpp derives the target size from the scale.
 	if req.Hires {
-		g.hires.enabled = C.bool(true)
+		o.bool("hires.enabled", true)
 		if req.HiresScale > 0 {
-			g.hires.scale = C.float(req.HiresScale)
+			o.float("hires.scale", req.HiresScale)
 		}
 		if req.HiresDenoise > 0 {
-			g.hires.denoising_strength = C.float(req.HiresDenoise)
+			o.float("hires.denoising_strength", req.HiresDenoise)
 		}
 		if req.HiresSteps > 0 {
-			g.hires.steps = C.int(req.HiresSteps)
+			o.int("hires.steps", int64(req.HiresSteps))
 		}
-		// str_to_sd_hires_upscaler matches sd.cpp's display names case-sensitively
-		// ("Latent"/"Lanczos"/...), so map our lowercase names to the enum directly.
-		g.hires.upscaler = hiresUpscalerEnum(req.HiresUpscaler)
-		if strings.EqualFold(req.HiresUpscaler, "model") && req.HiresModel != "" {
-			// model_path must outlive generate_image; the enclosing defer frees it.
-			cHM := C.CString(req.HiresModel)
-			defer C.free(unsafe.Pointer(cHM))
-			g.hires.model_path = cHM
+		up := strings.ToLower(req.HiresUpscaler)
+		if up == "" {
+			up = "latent"
+		}
+		o.str("hires.upscaler", up)
+		if up == "model" && req.HiresModel != "" {
+			o.str("hires.model_path", req.HiresModel)
 		}
 	}
 
-	// LoRAs: allocate the array in C memory. If it lived in a Go slice, passing
-	// &g (whose g.loras would then be a Go pointer) to C would trip the cgo
-	// pointer checker ("Go pointer to unpinned Go pointer").
-	if n := len(req.LoRAs); n > 0 {
-		arr := (*C.sd_lora_t)(C.malloc(C.size_t(n) * C.size_t(unsafe.Sizeof(C.sd_lora_t{}))))
-		defer C.free(unsafe.Pointer(arr))
-		slot := unsafe.Slice(arr, n)
-		for i, l := range req.LoRAs {
-			cPath := C.CString(l.Path)
-			defer C.free(unsafe.Pointer(cPath))
-			slot[i] = C.sd_lora_t{path: cPath, multiplier: C.float(l.Weight)}
-		}
-		g.loras = arr
-		g.lora_count = C.uint32_t(n)
-	}
+	o.loras("loras", req.LoRAs)
 
-	// img2img / inpaint: load the init image and match the output size to it.
+	// img2img / inpaint: the output takes the init image's size.
 	if req.InitImage != "" {
-		ci, freeImg, err := loadInitImage(req.InitImage)
+		init, w, h, err := loadImageTensor(req.InitImage, 3)
 		if err != nil {
 			return fmt.Errorf("sdcpp: init image: %w", err)
 		}
-		defer freeImg()
-		g.init_image = ci
-		g.width = C.int(ci.width)
-		g.height = C.int(ci.height)
+		defer C.sd_tensor_free(init)
+		o.tensor("init_image", init)
+		o.int("width", int64(w))
+		o.int("height", int64(h))
 		if req.Strength > 0 {
-			g.strength = C.float(req.Strength)
+			o.float("strength", req.Strength)
 		}
 		if req.Mask != "" {
-			cm, freeMask, err := loadMaskImage(req.Mask)
+			mask, mw, mh, err := loadImageTensor(req.Mask, 1)
 			if err != nil {
 				return fmt.Errorf("sdcpp: mask image: %w", err)
 			}
-			defer freeMask()
-			if cm.width != ci.width || cm.height != ci.height {
-				return fmt.Errorf("sdcpp: mask %dx%d must match the init image %dx%d",
-					int(cm.width), int(cm.height), int(ci.width), int(ci.height))
+			defer C.sd_tensor_free(mask)
+			if mw != w || mh != h {
+				return fmt.Errorf("sdcpp: mask %dx%d must match the init image %dx%d", mw, mh, w, h)
 			}
-			g.mask_image = cm
+			o.tensor("mask_image", mask)
 		}
 	} else if req.Mask != "" {
 		return errors.New("sdcpp: --mask requires --init (inpaint edits an existing image)")
 	}
 
-	// ControlNet: load the guidance image, optionally run canny, and size the
-	// output to it. Requires an OpenParams.ControlNet model at load time.
+	// ControlNet: the guidance image, optionally as canny edges, sizes the
+	// output. Requires an OpenParams.ControlNet model.
 	if req.ControlImage != "" {
-		cc, freeCtrl, err := loadInitImage(req.ControlImage)
+		ctrl, w, h, err := loadImageTensor(req.ControlImage, 3)
 		if err != nil {
 			return fmt.Errorf("sdcpp: control image: %w", err)
 		}
-		defer freeCtrl()
+		defer C.sd_tensor_free(ctrl)
 		if req.Canny {
-			C.preprocess_canny(cc, C.float(0.08), C.float(0.08), C.float(0.8), C.float(1.0), C.bool(false))
+			edges, err := cannyTensor(ctrl)
+			if err != nil {
+				return err
+			}
+			defer C.sd_tensor_free(edges)
+			ctrl = edges
 		}
-		g.control_image = cc
-		g.width = C.int(cc.width)
-		g.height = C.int(cc.height)
+		o.tensor("control_image", ctrl)
+		o.int("width", int64(w))
+		o.int("height", int64(h))
 		if req.ControlStrength > 0 {
-			g.control_strength = C.float(req.ControlStrength)
+			o.float("control_strength", req.ControlStrength)
 		}
 	}
+	if o.err != nil {
+		return o.err
+	}
 
-	// Progress comes from the generation events (goGenProgress); the older
-	// callback stays the silent no-op, so tiles are not counted as steps.
-	h := cgo.NewHandle(&genSink{events: events, plan: newGenerationProgress(batch, req.Hires)})
-	defer h.Delete()
-	C.ifg_set_gen_progress(s.ctx, unsafe.Pointer(h))
-	defer C.ifg_clear_gen_progress(s.ctx) // detach (LIFO: before h.Delete); the context is idle again
-
-	// Honor ctx: generate_image is a single blocking C call, so we wire ctx
-	// cancellation into sd.cpp's real cancel (a flag the sampler checks) from a
-	// watcher goroutine — otherwise an in-flight render runs to completion no
-	// matter the ctx. Reset first, in case a prior render left a stale request.
-	C.sd_cancel_generation(s.ctx, C.SD_CANCEL_RESET)
-	watchDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			C.sd_cancel_generation(s.ctx, C.SD_CANCEL_ALL)
-		case <-watchDone:
+	release, err := s.watch(ctx, events, newGenerationProgress(batch, req.Hires), func() {
+		C.sd_cancel_generation(s.ctx, C.SD_CANCEL_ALL)
+	})
+	if err != nil {
+		return err
+	}
+	C.sd_cancel_generation(s.ctx, C.SD_CANCEL_RESET) // a prior render may have left a request
+	var res *C.sd_result_t
+	st := C.sd_generate_image(s.ctx, o.p, &res)
+	genErr := statusErr(st, "generation failed")
+	if st == C.SD_STATUS_UNSUPPORTED && req.ImgCFG > 0 && strings.Contains(genErr.Error(), "img_cfg") {
+		// Before master-1258 sd.cpp warned and ignored an image CFG the model
+		// does not use; now it refuses the render before sampling. Keep the
+		// old behaviour: say so, drop the setting and render.
+		fmt.Fprintln(os.Stderr, "warning: --img-cfg is not used by this model with these inputs; ignored")
+		o.unset("sample.guidance.img_cfg")
+		if o.err != nil {
+			release()
+			return o.err
 		}
-	}()
-
-	// generate_image hands back one result object that owns every image's pixels
-	// (and sd.cpp's own generation_info, which we do not use: the PNG metadata is
-	// built here). It sets the pointer to NULL on failure; the single free below
-	// releases everything, so no per-image free.
-	var res *C.sd_image_generation_result_t
-	ok := bool(C.generate_image(s.ctx, &g, &res))
-	close(watchDone) // stop the watcher before reporting the result
+		st = C.sd_generate_image(s.ctx, o.p, &res)
+		genErr = statusErr(st, "generation failed")
+	}
+	release()
 	if res != nil {
-		defer C.free_sd_image_generation_result(res)
+		defer C.sd_result_free(res)
 	}
 	if err := ctx.Err(); err != nil {
 		return err // cancelled: report context.Canceled, not a generic failure
 	}
-	if !ok || res == nil || res.items == nil || res.count == 0 {
-		return errors.New("sdcpp: generation failed")
+	if genErr != nil {
+		return genErr
 	}
 
-	n := int(res.count)
+	n := int(C.sd_result_get_image_count(res))
 	// The caller knows the names only from the batch it asked for
 	// (OutputPath(req.Output, i, batch)); a different count would write
 	// names it never prepared, so nothing is written.
 	if n != batch {
 		return fmt.Errorf("sdcpp: asked for %d images, got %d", batch, n)
 	}
-	list := unsafe.Slice(res.items, n)
-	base := int64(g.seed) // sd.cpp uses request.seed + b for the b-th batch image
 	for i := 0; i < n; i++ {
-		seed := base + int64(i)
-		path := OutputPath(req.Output, i, n)
-		var meta []PNGText
-		if req.Metadata != nil {
-			meta = req.Metadata(seed) // per-image metadata records this image's seed
+		// Each image's program records the seed it used; seed + i is what
+		// sd.cpp has always used, and stands in if the program cannot be read.
+		seed := req.Seed + int64(i)
+		if v, ok := programSeed(C.GoString(C.sd_result_get_generation_info(res, C.size_t(i)))); ok {
+			seed = v
 		}
-		if err := saveImage(list[i].image, path, meta); err != nil {
+		if err := s.writeImage(C.sd_result_get_image(res, C.size_t(i)), req, i, n, seed, events); err != nil {
 			return err
-		}
-		if events != nil {
-			events <- Event{Kind: "done", Progress: 1, Output: path, Seed: seed}
 		}
 	}
 	return nil
 }
 
-// Samplers returns the sampler names sd.cpp accepts; Schedulers the schedulers.
-// Reflected from sd.cpp (not hard-coded) so they never drift from the runtime.
-// Used for validation error messages and CLI help.
-func Samplers() []string {
-	n := int(C.SAMPLE_METHOD_COUNT)
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		out = append(out, C.GoString(C.sd_sample_method_name(C.enum_sample_method_t(i))))
+// watch points the context's progress at events for one render and wires ctx
+// cancellation to cancel. The returned func undoes both; call it once the
+// render returns (before reading its result, so the watcher cannot cancel a
+// later render).
+func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *generationProgress, cancel func()) (func(), error) {
+	h := cgo.NewHandle(&genSink{events: events, plan: plan})
+	if err := statusErr(C.ifg_ctx_progress(s.ctx, unsafe.Pointer(h)), "progress callback"); err != nil {
+		h.Delete()
+		return nil, err
 	}
-	return out
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			cancel()
+		case <-done:
+		}
+	}()
+	return func() {
+		close(done)
+		C.ifg_ctx_progress(s.ctx, nil) // keep a callback, drop the sink
+		h.Delete()
+	}, nil
 }
 
-// Schedulers returns the scheduler names sd.cpp accepts (plus the "normal" alias
-// for "discrete", which str_to_scheduler also accepts but sd_scheduler_name omits).
-func Schedulers() []string {
-	n := int(C.SCHEDULER_COUNT)
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		out = append(out, C.GoString(C.sd_scheduler_name(C.enum_scheduler_t(i))))
+// renderSLG renders with skip-layer guidance, which sd.cpp offers only as a
+// DGL program (ADR-0014): one program per image, on the context's own DGL
+// context so the models are shared with ordinary renders.
+func (s *sdSession) renderSLG(ctx context.Context, req Request, events chan<- Event) error {
+	switch {
+	case !strings.HasPrefix(s.version, "SD3"):
+		return fmt.Errorf("sdcpp: skip-layer guidance needs an SD3.5 model, and this one is %s", s.version)
+	case req.InitImage != "" || req.Mask != "":
+		return errors.New("sdcpp: skip-layer guidance cannot be combined with --init or --mask")
+	case req.ControlImage != "":
+		return errors.New("sdcpp: skip-layer guidance cannot be combined with ControlNet")
+	case req.Hires:
+		return errors.New("sdcpp: skip-layer guidance cannot be combined with hires.fix")
 	}
-	return out
-}
-
-// ValidSampler / ValidScheduler mirror sd.cpp's own str_to_* acceptance exactly
-// (an unknown name returns the out-of-range COUNT sentinel), so a typo is caught
-// with a clear error instead of silently producing undefined output.
-func ValidSampler(name string) bool {
-	cs := C.CString(name)
-	defer C.free(unsafe.Pointer(cs))
-	return C.str_to_sample_method(cs) != C.SAMPLE_METHOD_COUNT
-}
-
-func ValidScheduler(name string) bool {
-	cs := C.CString(name)
-	defer C.free(unsafe.Pointer(cs))
-	return C.str_to_scheduler(cs) != C.SCHEDULER_COUNT
-}
-
-// QuantTypes returns the load-time weight-quantization type names image-forge
-// accepts (the keys of quantTypes), sorted, for `gen --wtype` validation/help.
-func QuantTypes() []string {
-	out := make([]string, 0, len(quantTypes))
-	for k := range quantTypes {
-		out = append(out, k)
+	batch := max(req.Batch, 1)
+	dgl := C.sd_ctx_get_dgl_ctx(s.ctx)
+	if dgl == nil {
+		return fmt.Errorf("sdcpp: DGL context: %s", lastError())
 	}
-	sort.Strings(out)
-	return out
-}
+	cPrompt, cNeg := C.CString(req.Prompt), C.CString(req.Negative)
+	defer C.free(unsafe.Pointer(cPrompt))
+	defer C.free(unsafe.Pointer(cNeg))
+	cNames := [2]*C.char{C.CString(slgInputs[0]), C.CString(slgInputs[1])}
+	defer C.free(unsafe.Pointer(cNames[0]))
+	defer C.free(unsafe.Pointer(cNames[1]))
+	inputs := (*C.sd_dgl_input_t)(C.calloc(2, C.size_t(unsafe.Sizeof(C.sd_dgl_input_t{}))))
+	defer C.free(unsafe.Pointer(inputs))
+	in := unsafe.Slice(inputs, 2)
+	C.ifg_dgl_string(&in[0], cNames[0], cPrompt)
+	C.ifg_dgl_string(&in[1], cNames[1], cNeg)
 
-// ValidWType reports whether name is a quant type usable as a load-time wtype.
-func ValidWType(name string) bool {
-	_, ok := quantTypes[strings.ToLower(name)]
-	return ok
-}
-
-// hiresUpscalerEnum maps image-forge's lowercase upscaler names to the sd.cpp
-// enum. sd.cpp's str_to_sd_hires_upscaler only matches its display names
-// ("Latent", "Lanczos", ...) with a case-sensitive strcmp, so it cannot be used
-// for lowercase input — an unrecognized value returns COUNT and sd.cpp disables
-// hires. Anything unknown (or empty) falls back to the no-download latent path.
-func hiresUpscalerEnum(name string) C.enum_sd_hires_upscaler_t {
-	switch strings.ToLower(name) {
-	case "lanczos":
-		return C.SD_HIRES_UPSCALER_LANCZOS
-	case "nearest":
-		return C.SD_HIRES_UPSCALER_NEAREST
-	case "model":
-		return C.SD_HIRES_UPSCALER_MODEL
-	default: // "" or "latent"
-		return C.SD_HIRES_UPSCALER_LATENT
+	// Each image is one run that samples once; the plan counts the runs as
+	// the passes of one batch.
+	plan := newGenerationProgress(batch, false)
+	for i := 0; i < batch; i++ {
+		seed := req.Seed + int64(i)
+		src, err := slgProgram{
+			Open: s.open, LoRAs: req.LoRAs, Width: req.Width, Height: req.Height,
+			Steps: req.Steps, CFG: req.CFG, Guidance: req.Guidance, FlowShift: req.FlowShift,
+			Sampler: req.Sampler, Scheduler: req.Scheduler, ClipSkip: req.ClipSkip,
+			Seed: seed, SLGScale: req.SLGScale, VAETiling: req.VAETiling,
+		}.source()
+		if err != nil {
+			return err
+		}
+		plan.passOffset = i
+		// sd_dgl_ctx_cancel stops only a run in progress: a cancel that came
+		// between two images would otherwise be dropped.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.runSLG(ctx, dgl, src, inputs, plan, req, i, batch, seed, events); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// runSLG runs one image's SLG program and writes the image.
+func (s *sdSession) runSLG(ctx context.Context, dgl *C.sd_dgl_ctx_t, src string, inputs *C.sd_dgl_input_t,
+	plan *generationProgress, req Request, i, n int, seed int64, events chan<- Event) error {
+	cSrc := C.CString(src)
+	defer C.free(unsafe.Pointer(cSrc))
+	release, err := s.watch(ctx, events, plan, func() { C.sd_dgl_ctx_cancel(dgl) })
+	if err != nil {
+		return err
+	}
+	var res *C.sd_dgl_result_t
+	runErr := statusErr(C.sd_dgl_run(dgl, cSrc, inputs, 2, &res), "SLG program")
+	release()
+	defer C.sd_dgl_result_free(res)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if runErr != nil {
+		return runErr
+	}
+	cImage := C.CString("image")
+	defer C.free(unsafe.Pointer(cImage))
+	img := C.sd_dgl_value_tensor(C.sd_dgl_value_field(C.sd_dgl_result_root(res), cImage))
+	return s.writeImage(img, req, i, n, seed, events)
+}
+
+// writeImage writes image i of n and reports it.
+func (s *sdSession) writeImage(t *C.sd_tensor_t, req Request, i, n int, seed int64, events chan<- Event) error {
+	path := OutputPath(req.Output, i, n)
+	var meta []PNGText
+	if req.Metadata != nil {
+		meta = req.Metadata(seed) // per-image metadata records this image's seed
+	}
+	if err := saveTensor(t, path, meta); err != nil {
+		return err
+	}
+	if events != nil {
+		events <- Event{Kind: "done", Progress: 1, Output: path, Seed: seed}
+	}
+	return nil
+}
+
+var programSeedRe = regexp.MustCompile(`(?m)^\s*seed = (-?\d+)\s*$`)
+
+// programSeed reads the seed from the var block of the program sd.cpp ran.
+func programSeed(program string) (int64, bool) {
+	m := programSeedRe.FindStringSubmatch(program)
+	if m == nil {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(m[1], 10, 64)
+	return v, err == nil
+}
+
+// cannyTensor runs DGL's image::canny with the thresholds the former C call
+// used (high 0.08, low 0.08, weak 0.8, strong 1), on a standalone DGL context.
+// The function is the same sd::preprocess_canny as before (ADR-0014).
+func cannyTensor(img *C.sd_tensor_t) (*C.sd_tensor_t, error) {
+	const src = `fn main(img) { return {edges = image::canny(img, high_threshold = 0.08, low_threshold = 0.08, weak = 0.8, strong = 1)} }`
+	d := C.sd_dgl_ctx_create()
+	if d == nil {
+		return nil, fmt.Errorf("sdcpp: canny: %s", lastError())
+	}
+	defer C.sd_dgl_ctx_free(d)
+	cSrc, cName, cEdges := C.CString(src), C.CString("img"), C.CString("edges")
+	defer C.free(unsafe.Pointer(cSrc))
+	defer C.free(unsafe.Pointer(cName))
+	defer C.free(unsafe.Pointer(cEdges))
+	in := (*C.sd_dgl_input_t)(C.calloc(1, C.size_t(unsafe.Sizeof(C.sd_dgl_input_t{}))))
+	defer C.free(unsafe.Pointer(in))
+	C.ifg_dgl_tensor(in, cName, img)
+	var res *C.sd_dgl_result_t
+	if err := statusErr(C.sd_dgl_run(d, cSrc, in, 1, &res), "canny"); err != nil {
+		return nil, err
+	}
+	defer C.sd_dgl_result_free(res)
+	edges := C.sd_dgl_value_tensor(C.sd_dgl_value_field(C.sd_dgl_result_root(res), cEdges))
+	if edges == nil {
+		return nil, fmt.Errorf("sdcpp: canny returned no image: %s", lastError())
+	}
+	return C.sd_tensor_retain(edges), nil // outlives the result
 }
 
 // Upscale runs a standalone Real-ESRGAN super-resolution pass over a single
-// image. The ESRGAN model's own scale (typically 4x) governs the output size;
-// the upscale_factor argument is accepted by the C API but ignored for the
-// Real-ESRGAN models, so p.Factor is passed through only for API completeness.
+// image. The model's own scale (typically 4x) sets the output size.
 func Upscale(p UpscaleParams) error {
 	if p.ESRGANPath == "" {
 		return errors.New("sdcpp: an ESRGAN model path is required")
 	}
+	defer lockThread()()
 	installLog()
-	cEsrgan := C.CString(p.ESRGANPath)
-	defer C.free(unsafe.Pointer(cEsrgan))
-
-	// Keep sd.cpp's progress printer silenced during the model load (it would
-	// otherwise printf to stdout and corrupt machine consumers such as MCP).
-	C.ifg_silence_progress()
-
-	// direct=false and n_threads=physical-cores match how new_sd_ctx is configured
-	// (sd_ctx_params_init defaults n_threads to sd_get_num_physical_cores) and how
-	// sd.cpp builds its own hires model upscaler. tile_size 512 keeps peak memory
-	// in check on the 16 GB baseline (a 512 tile -> ~2048 px at 4x); NULL backend
-	// selects the default Metal backend.
-	ctx := C.new_upscaler_ctx(cEsrgan, C.bool(false), C.sd_get_num_physical_cores(), C.int(512), nil, nil)
-	if ctx == nil {
-		return fmt.Errorf("sdcpp: failed to load upscaler model %q", p.ESRGANPath)
+	o := &opts{p: C.sd_upscaler_opt_create()}
+	if o.p == nil {
+		return errors.New("sdcpp: out of memory")
 	}
-	defer C.free_upscaler_ctx(ctx)
+	defer o.free()
+	o.str("model_path", p.ESRGANPath)
+	// 512 px tiles, as before (sd.cpp's default is now 128): fewer seams and
+	// passes, and peak memory still in check on the 16 GB baseline.
+	o.int("tile_size", 512)
+	if o.err != nil {
+		return o.err
+	}
+	var up *C.sd_upscaler_t
+	if err := statusErr(C.sd_upscaler_create(o.p, &up), "load upscaler "+p.ESRGANPath); err != nil {
+		return err
+	}
+	defer C.sd_upscaler_free(up)
 
-	ci, freeImg, err := loadInitImage(p.InputPath)
+	// A callback from the start, so sd.cpp prints nothing to stdout.
+	var h cgo.Handle
+	if p.Events != nil {
+		h = cgo.NewHandle(&genSink{events: p.Events, tiles: &tileProgress{}})
+		defer h.Delete()
+	}
+	if err := statusErr(C.ifg_upscaler_progress(up, unsafe.Pointer(uintptr(h))), "progress callback"); err != nil {
+		return err
+	}
+	defer C.ifg_upscaler_progress(up, nil) // detach before the handle goes
+
+	img, _, _, err := loadImageTensor(p.InputPath, 3)
 	if err != nil {
 		return fmt.Errorf("sdcpp: upscale input: %w", err)
 	}
-	defer freeImg()
-
-	factor := p.Factor
-	if factor < 1 {
-		factor = int(C.get_upscale_factor(ctx))
-		if factor < 1 {
-			factor = 4
-		}
+	defer C.sd_tensor_free(img)
+	uo := &opts{p: C.sd_upscale_opt_create()}
+	if uo.p == nil {
+		return errors.New("sdcpp: out of memory")
 	}
-
-	// Route any progress the upscaler reports to Events, then restore silence.
-	if p.Events != nil {
-		h := cgo.NewHandle(&tileSink{events: p.Events})
-		defer h.Delete()
-		C.ifg_set_progress(unsafe.Pointer(h))
-		defer C.ifg_silence_progress()
+	defer uo.free()
+	uo.tensor("image", img)
+	if uo.err != nil {
+		return uo.err
 	}
-
-	// As with generate_image, the result object owns the pixels and is released
-	// by one call.
-	var res *C.sd_image_generation_result_t
-	ok := bool(C.upscale(ctx, ci, C.uint32_t(factor), &res))
-	if res != nil {
-		defer C.free_sd_image_generation_result(res)
+	var res *C.sd_result_t
+	if err := statusErr(C.sd_upscale(up, uo.p, &res), "upscale failed"); err != nil {
+		return err
 	}
-	if !ok || res == nil || res.items == nil || res.count == 0 {
-		return errors.New("sdcpp: upscale failed")
+	defer C.sd_result_free(res)
+	if C.sd_result_get_image_count(res) < 1 {
+		return errors.New("sdcpp: upscale returned no image")
 	}
-	if err := saveImage(unsafe.Slice(res.items, int(res.count))[0].image, p.OutputPath, p.Metadata); err != nil {
+	if err := saveTensor(C.sd_result_get_image(res, 0), p.OutputPath, p.Metadata); err != nil {
 		return err
 	}
 	if p.Events != nil {
@@ -638,100 +832,152 @@ func Upscale(p UpscaleParams) error {
 	return nil
 }
 
-// loadInitImage decodes a PNG/JPEG file into an RGB sd_image_t backed by C
-// memory. The returned func frees that memory; call it after generate_image.
-func loadInitImage(path string) (C.sd_image_t, func(), error) {
+// loadImageTensor decodes a PNG/JPEG file into a U8 [channels, width, height]
+// tensor: RGB for channels 3, the red channel for a 1-channel mask (white =
+// regenerate, black = keep). sd.cpp copies the bytes; free the tensor with
+// sd_tensor_free.
+func loadImageTensor(path string, channels int) (*C.sd_tensor_t, int, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return C.sd_image_t{}, func() {}, err
+		return nil, 0, 0, err
 	}
 	defer f.Close()
 	img, _, err := image.Decode(f)
 	if err != nil {
-		return C.sd_image_t{}, func() {}, err
+		return nil, 0, 0, err
 	}
-	b := img.Bounds()
-	w, hgt := b.Dx(), b.Dy()
-	buf := C.malloc(C.size_t(w * hgt * 3))
-	if buf == nil {
-		return C.sd_image_t{}, func() {}, errors.New("out of memory")
+	pix, w, h := imagePixels(img, channels)
+	shape := [3]C.int64_t{C.int64_t(channels), C.int64_t(w), C.int64_t(h)}
+	t := C.sd_tensor_create(C.SD_TENSOR_U8, 3, &shape[0], unsafe.Pointer(&pix[0]), C.size_t(len(pix)))
+	if t == nil {
+		return nil, 0, 0, fmt.Errorf("tensor: %s", lastError())
 	}
-	pix := unsafe.Slice((*byte)(buf), w*hgt*3)
-	i := 0
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			r, g, bl, _ := img.At(x, y).RGBA()
-			pix[i], pix[i+1], pix[i+2] = byte(r>>8), byte(g>>8), byte(bl>>8)
-			i += 3
-		}
-	}
-	ci := C.sd_image_t{
-		width:   C.uint32_t(w),
-		height:  C.uint32_t(hgt),
-		channel: 3,
-		data:    (*C.uint8_t)(buf),
-	}
-	return ci, func() { C.free(buf) }, nil
+	return t, w, h, nil
 }
 
-// loadMaskImage decodes a PNG/JPEG mask into a 1-channel sd_image_t (white =
-// regenerate, black = keep), backed by C memory freed via the returned func.
-func loadMaskImage(path string) (C.sd_image_t, func(), error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return C.sd_image_t{}, func() {}, err
+// saveTensor encodes a U8 [channels, width, height] image tensor to a PNG,
+// splicing in the generation-metadata text chunks (see encodePNGWithText).
+func saveTensor(t *C.sd_tensor_t, path string, texts []PNGText) error {
+	if t == nil || C.sd_tensor_rank(t) < 3 || C.sd_tensor_type(t) != C.SD_TENSOR_U8 {
+		return errors.New("sdcpp: no image returned")
 	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return C.sd_image_t{}, func() {}, err
-	}
-	b := img.Bounds()
-	w, hgt := b.Dx(), b.Dy()
-	buf := C.malloc(C.size_t(w * hgt))
-	if buf == nil {
-		return C.sd_image_t{}, func() {}, errors.New("out of memory")
-	}
-	pix := unsafe.Slice((*byte)(buf), w*hgt)
-	i := 0
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			r, _, _, _ := img.At(x, y).RGBA()
-			pix[i] = byte(r >> 8)
-			i++
-		}
-	}
-	ci := C.sd_image_t{width: C.uint32_t(w), height: C.uint32_t(hgt), channel: 1, data: (*C.uint8_t)(buf)}
-	return ci, func() { C.free(buf) }, nil
-}
-
-// saveImage encodes an sd_image_t (RGB/RGBA/gray) to a PNG file, splicing the
-// given generation-metadata text chunks in after IHDR (see encodePNGWithText).
-func saveImage(ci C.sd_image_t, path string, texts []PNGText) error {
-	w, hgt, ch := int(ci.width), int(ci.height), int(ci.channel)
-	if ci.data == nil || w == 0 || hgt == 0 {
+	ch, w, h := int(C.sd_tensor_dim(t, 0)), int(C.sd_tensor_dim(t, 1)), int(C.sd_tensor_dim(t, 2))
+	if w == 0 || h == 0 || C.sd_tensor_data(t) == nil {
 		return errors.New("sdcpp: empty image returned")
 	}
-	raw := C.GoBytes(unsafe.Pointer(ci.data), C.int(w*hgt*ch))
-	img := image.NewNRGBA(image.Rect(0, 0, w, hgt))
-	for y := 0; y < hgt; y++ {
-		for x := 0; x < w; x++ {
-			si, di := (y*w+x)*ch, img.PixOffset(x, y)
-			switch ch {
-			case 3:
-				img.Pix[di], img.Pix[di+1], img.Pix[di+2], img.Pix[di+3] = raw[si], raw[si+1], raw[si+2], 255
-			case 4:
-				copy(img.Pix[di:di+4], raw[si:si+4])
-			case 1:
-				img.Pix[di], img.Pix[di+1], img.Pix[di+2], img.Pix[di+3] = raw[si], raw[si], raw[si], 255
-			default:
-				return fmt.Errorf("sdcpp: unsupported channel count %d", ch)
-			}
-		}
+	raw := C.GoBytes(C.sd_tensor_data(t), C.int(ch*w*h))
+	img, err := nrgbaFromPixels(raw, ch, w, h)
+	if err != nil {
+		return err
 	}
 	data, err := encodePNGWithText(img, texts)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+// rejectedNames returns the sampler, scheduler and weight-type names in
+// image-forge's lists that sd.cpp's setters reject (tested in the engine
+// build; cgo cannot be used from a _test file).
+func rejectedNames() []string {
+	var bad []string
+	g := &opts{p: C.sd_img_gen_opt_create()}
+	defer g.free()
+	for _, n := range samplerNames {
+		if g.str("sample.method", n); g.err != nil {
+			bad, g.err = append(bad, "sampler "+n), nil
+		}
+	}
+	for _, n := range schedulerNames {
+		if g.str("sample.scheduler", n); g.err != nil {
+			bad, g.err = append(bad, "scheduler "+n), nil
+		}
+	}
+	c := &opts{p: C.sd_ctx_opt_create()}
+	defer c.free()
+	for _, n := range QuantTypes() {
+		t, _ := ggmlTypeName(n)
+		if c.str("wtype", t); c.err != nil {
+			bad, c.err = append(bad, "wtype "+n), nil
+		}
+		if _, ok := sdType(n); !ok {
+			bad = append(bad, "sd type "+n)
+		}
+	}
+	return bad
+}
+
+// slgParity renders req once through sd_generate_image and once through the
+// SLG program with the scale at 0 in the same session. It reports whether the
+// pixels are equal (ADR-0014: the program must keep sd.cpp's shape) and how
+// many loading events the SLG run sent: none, if its loaders matched the ones
+// sd_generate_image used and the models were shared.
+func slgParity(p OpenParams, req Request) (same bool, loads int, err error) {
+	defer lockThread()()
+	sess, err := Open(p)
+	if err != nil {
+		return false, 0, err
+	}
+	defer sess.Close()
+	s := sess.(*sdSession)
+	dir, err := os.MkdirTemp("", "slgparity")
+	if err != nil {
+		return false, 0, err
+	}
+	defer os.RemoveAll(dir)
+	req.Batch, req.SLGScale = 1, 0
+	req.Output = dir + "/std.png"
+	if err := s.Render(context.Background(), req, nil); err != nil {
+		return false, 0, err
+	}
+	// The same request down the SLG path, scale 0.
+	req.Output = dir + "/slg.png"
+	dgl := C.sd_ctx_get_dgl_ctx(s.ctx)
+	src, err := slgProgram{
+		Open: s.open, LoRAs: req.LoRAs, Width: req.Width, Height: req.Height, Steps: req.Steps,
+		CFG: req.CFG, Guidance: req.Guidance, FlowShift: req.FlowShift, Sampler: req.Sampler,
+		Scheduler: req.Scheduler, ClipSkip: req.ClipSkip, Seed: req.Seed, SLGScale: 0,
+		VAETiling: req.VAETiling,
+	}.source()
+	if err != nil {
+		return false, 0, err
+	}
+	cPrompt, cNeg := C.CString(req.Prompt), C.CString(req.Negative)
+	defer C.free(unsafe.Pointer(cPrompt))
+	defer C.free(unsafe.Pointer(cNeg))
+	cN0, cN1 := C.CString(slgInputs[0]), C.CString(slgInputs[1])
+	defer C.free(unsafe.Pointer(cN0))
+	defer C.free(unsafe.Pointer(cN1))
+	inputs := (*C.sd_dgl_input_t)(C.calloc(2, C.size_t(unsafe.Sizeof(C.sd_dgl_input_t{}))))
+	defer C.free(unsafe.Pointer(inputs))
+	in := unsafe.Slice(inputs, 2)
+	C.ifg_dgl_string(&in[0], cN0, cPrompt)
+	C.ifg_dgl_string(&in[1], cN1, cNeg)
+	events := make(chan Event, 64)
+	counted := make(chan int)
+	go func() {
+		n := 0
+		for e := range events {
+			if strings.HasPrefix(e.Message, "loading") {
+				n++
+			}
+		}
+		counted <- n
+	}()
+	runErr := s.runSLG(context.Background(), dgl, src, inputs, newGenerationProgress(1, false), req, 0, 1, req.Seed, events)
+	close(events)
+	loads = <-counted
+	if runErr != nil {
+		return false, loads, runErr
+	}
+	a, err := os.ReadFile(dir + "/std.png")
+	if err != nil {
+		return false, loads, err
+	}
+	b, err := os.ReadFile(dir + "/slg.png")
+	if err != nil {
+		return false, loads, err
+	}
+	return string(a) == string(b), loads, nil
 }

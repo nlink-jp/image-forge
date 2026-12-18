@@ -37,7 +37,7 @@ func runGen(args []string) error {
 
 		guidance  = fs.Float64("guidance", 0, "Flux distilled guidance scale (flux1-dev; default 3.5). Higher = closer to the prompt")
 		flowShift = fs.Float64("flow-shift", 0, "flow-matching timestep shift (Flux / SD3.5; default: model)")
-		slgScale  = fs.Float64("slg-scale", 0, "skip-layer guidance scale, DiT models (SD3.5): 0=off, ~2.5 is good for SD3.5")
+		slgScale  = fs.Float64("slg-scale", 0, "skip-layer guidance scale for SD3.5 text-to-image (not with --init/--mask, ControlNet or hires): 0=off, ~2.5 is good")
 		imgCFG    = fs.Float64("img-cfg", 0, "separate image CFG for img2img / instruct edits (default: same as --cfg)")
 		initImg   = fs.String("init", "", "init image for img2img (PNG/JPEG)")
 		strength  = fs.Float64("strength", 0.6, "img2img denoise strength, 0..1 (with --init)")

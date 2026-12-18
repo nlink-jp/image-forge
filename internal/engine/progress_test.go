@@ -62,16 +62,21 @@ func TestABatchNamesTheImageAndKeepsRising(t *testing.T) {
 // hires.fix samples every image again: passes N+1..2N are the hires passes
 // of images 1..N, and the upscale between them is named.
 func TestHiresPassesAreNamedAndCounted(t *testing.T) {
+	// Recorded from master-1258 (batch 2, hires on): each image and its hires
+	// pass come before the next image.
 	runEvents(t, newGenerationProgress(2, true), []genEvent{
-		{"sampling", "", 1, 20, 20, "image 1/2: step 20/20", 0.25 * sampledShare},
-		{"sampling", "", 2, 20, 20, "image 2/2: step 20/20", 0.5 * sampledShare},
-		// A model or lanczos upscaler decodes before it upscales: that
-		// decode is not the last one, and the fraction holds.
-		{"vae_decode", "", 2, 0, 0, "decoding the image", 0.5 * sampledShare},
-		{"upscaling", "hires", 2, 0, 0, "upscaling for hires.fix", 0.5 * sampledShare},
-		{"vae_encode", "", 2, 0, 0, "encoding the upscaled image", 0.5 * sampledShare},
-		{"sampling", "", 3, 5, 10, "image 1/2: hires step 5/10", 0.625 * sampledShare},
-		{"sampling", "", 4, 10, 10, "image 2/2: hires step 10/10", sampledShare},
+		{"sampling", "", 1, 3, 3, "image 1/2: step 3/3", 0.25 * sampledShare},
+		// The upscaler decodes before it upscales: that decode is not the
+		// last one, and the fraction holds.
+		{"vae_decode", "", -1, 0, 0, "decoding the image", 0.25 * sampledShare},
+		{"tiling", "", -1, 0, 0, "processing tiles", 0.25 * sampledShare},
+		{"vae_encode", "", -1, 0, 0, "encoding the upscaled image", 0.25 * sampledShare},
+		{"sampling", "", 2, 1, 3, "image 1/2: hires step 1/3", (1 + 1.0/3) / 4 * sampledShare},
+		{"sampling", "", 2, 3, 3, "image 1/2: hires step 3/3", 0.5 * sampledShare},
+		{"vae_decode", "", -1, 0, 0, "decoding the image", 0.5 * sampledShare},
+		{"sampling", "", 3, 3, 3, "image 2/2: step 3/3", 0.75 * sampledShare},
+		{"sampling", "", 4, 3, 3, "image 2/2: hires step 3/3", sampledShare},
+		{"vae_decode", "", -1, 0, 0, "decoding the image", sampledShare},
 	})
 	runEvents(t, newGenerationProgress(1, true), []genEvent{
 		{"sampling", "", 1, 20, 20, "step 20/20", 0.5 * sampledShare},
@@ -118,4 +123,22 @@ func TestTileProgressRisesAndSaysTile(t *testing.T) {
 		}
 		prev = f
 	}
+}
+
+// The events master-1258 sends for a batch of two (recorded from a render):
+// loading counts tensors, and only sampling carries its pass (-1 elsewhere).
+func TestMaster1258EventsForABatch(t *testing.T) {
+	nan := math.NaN()
+	runEvents(t, newGenerationProgress(2, false), []genEvent{
+		{stage: "executing", pass: -1, wantMsg: "starting", wantFrac: 0},
+		{stage: "loading", pass: -1, completed: 3, total: 196, wantMsg: "loading the model (3/196 tensors)", wantFrac: 0},
+		{stage: "loading", pass: -1, wantMsg: "loading the model", wantFrac: 0},
+		{stage: "preparing", pass: -1, wantMsg: "preparing", wantFrac: 0},
+		{stage: "sampling", pass: 1, completed: 0, total: 4, wantMsg: "image 1/2: step 0/4", wantFrac: 0},
+		{stage: "sampling", pass: 1, completed: 4, total: 4, wantMsg: "image 1/2: step 4/4", wantFrac: 0.475},
+		{stage: "vae_decode", pass: -1, wantMsg: "decoding the image", wantFrac: 0.475}, // pass 1 of 2: not the last
+		{stage: "sampling", pass: 2, completed: 2, total: 4, wantMsg: "image 2/2: step 2/4", wantFrac: nan},
+		{stage: "sampling", pass: 2, completed: 4, total: 4, wantFrac: 0.95},
+		{stage: "vae_decode", pass: -1, wantMsg: "decoding the image", wantFrac: 0.95},
+	})
 }

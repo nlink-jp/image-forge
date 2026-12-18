@@ -108,7 +108,7 @@ func registerGenerate(ms *mcptool.Server, d *Deps) error {
     "canny": {"type": "boolean", "description": "edge-preprocess the control image with canny (off = it is already an edge/structure map)"},
     "guidance": {"type": "number", "description": "Flux distilled guidance scale (flux1-dev; default 3.5). Higher = closer to the prompt"},
     "flow_shift": {"type": "number", "description": "flow-matching timestep shift (Flux / SD3.5; default: model)"},
-    "slg_scale": {"type": "number", "description": "skip-layer guidance scale for DiT models (SD3.5): 0=off, ~2.5 is good for SD3.5"},
+    "slg_scale": {"type": "number", "description": "skip-layer guidance scale, SD3.5 text-to-image only (refused with init_image, mask, ControlNet or hires): 0=off, ~2.5 is good"},
     "img_cfg": {"type": "number", "description": "separate image CFG for img2img / instruct edits (default: same as cfg)"},
     "output_name": {"type": "string", "description": "Base name for the PNG (default: gen); final file output/<output_name>-<seed>.png"},
     "hires": {"type": "string", "enum": ["auto", "on", "off"], "description": "hires.fix (a second higher-res pass that adds detail): auto (default; follow the model profile) | on | off"},

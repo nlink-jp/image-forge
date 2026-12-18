@@ -73,7 +73,7 @@ steps、CFG、プロンプト前置）を encode した **プロファイル** �
 | `--control-net <name\|path>` `--control <image>` | ControlNet: 制御画像で生成を誘導（`--control-strength`、`--canny` でエッジ前処理）。**ControlNet を変えるとベースモデルが再ロードされる** |
 | `--guidance` | Flux distilled guidance（**flux1-dev**、既定3.5）。大きいほどプロンプト追従。flux1-dev で最重要のツマミ |
 | `--flow-shift` | flow-matching の timestep shift（Flux / SD3.5、既定: モデル任せ） |
-| `--slg-scale` | DiT モデル（**SD3.5**）の skip-layer guidance: 0=off、SD3.5 は ~2.5 が good（layer 7–9 をスキップ） |
+| `--slg-scale` | **SD3.5** の skip-layer guidance: 0=off、~2.5 が良い値（layer 7–9 をスキップ）。txt2img 専用で、`--init`/`--mask`・ControlNet・hires.fix との併用や SD3.5 以外のモデルでは断る |
 | `--img-cfg` | img2img / instruct 編集用の別 image CFG（既定: `--cfg` と同じ） |
 | `--hires auto\|on\|off` | hires.fix（生成→拡大→ディテール付与の2nd img2imgパス）。`auto`(既定)はプロファイルに従う、`on`/`off`で強制 |
 | `--hires-scale` `--hires-denoise` `--hires-upscaler latent\|lanczos\|nearest\|model` `--hires-model <name\|path>` | hires 微調整（既定: scale 1.5 / denoise 0.5。アップスケーラはプロファイル、無ければ設定の `[hires] upscaler` — `auto` なら ESRGAN（`[upscaler] default_model`、無ければ唯一インストール済みのもの）、無ければ latent） |
@@ -446,10 +446,13 @@ make build-engine   # sd.cpp ランタイム込みの完全版
 make test           # go test（third_party 除外）
 make vet
 make verify-vendor   # 同梱ランタイムが「固定した上流＋third_party/patches」であることの検査
+make test-engine     # リンクしたランタイムに対するエンジンのテスト（Makefile を参照）
 ```
 
 同梱の stable-diffusion.cpp は、固定した上流のコミットに `third_party/patches/` のパッチを
-当ててビルドする（[ADR-0011](docs/ja/adr/0011-vendored-patch-fp8-metal.ja.md)）。
+当ててビルドする（[ADR-0011](docs/ja/adr/0011-vendored-patch-fp8-metal.ja.md)、
+[ADR-0014](docs/ja/adr/0014-sdcpp-options-api-and-dgl.ja.md)）。`make deps` は並列 4 ジョブで
+コンパイルする。変えるときは `SD_JOBS` を指定する。
 
 **util-series** の一員。構造と注意点は [AGENTS.md](AGENTS.md)、カタログへのモデル追加は
 [docs/ja/adding-a-model.ja.md](docs/ja/adding-a-model.ja.md)、設計全体は

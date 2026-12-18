@@ -1,7 +1,10 @@
 # ADR-0011: Patch the vendored ggml so Metal declines FP8 matrix products
 
-- Status: Accepted
+- Status: Accepted; the patch narrowed to `F8_E5M2` by [ADR-0014](0014-sdcpp-options-api-and-dgl.md)
 - Date: 2026-11-13
+
+> Since `master-1258`, ggml declines `F8_E4M3` on Metal itself. The patch now declines only
+> `F8_E5M2`, for matrix products and row lookups — the two places upstream declines E4M3.
 
 ## Context
 

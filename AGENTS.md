@@ -166,59 +166,81 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
 - **Toolchain for the engine build**: `cmake` (`brew install cmake`) and the Xcode
   **Metal Toolchain** (`xcodebuild -downloadComponent MetalToolchain`) are required
   for `make deps` / `make build-engine`. Neither is needed for scaffold work.
-- **Render progress comes from sd.cpp's generation events, not its progress
-  callback.** `sd_set_progress_callback` fires for every sampling step *and*
-  every tile of a tiled VAE decode or ESRGAN pass, as `(step, steps)` alone:
-  the fraction fell back to 0 after sampling and tiles read as steps ("step
-  140/140" for 8 steps). A render registers `sd_set_generation_progress_callback`
-  on its context (stage, sampling pass, steps) and leaves the older callback
-  the silent no-op; `generationProgress` (`progress.go`, pure, tested without
-  cgo) maps passes to images (N base passes, then N hires passes), keeps the
-  fraction rising, and holds it at 0.95 until the decode after the last pass.
-  The standalone `upscale` has only the older callback and counts tiles
-  (`tileProgress`).
-- **sd.cpp prints progress to stdout unless a callback is registered (critical)**:
-  with no `sd_progress_cb` set, sd.cpp printf's a `|####| N/M - X MB/s` bar to
-  **fd 1 (stdout)** — notably during model load in `new_sd_ctx` (before Render sets
-  the real callback). Invisible in a TTY (a `\r`-updated line), but preserved on a
-  pipe, so it corrupts the `mcp` JSON-RPC stream and adds noise to `gen`/`serve`
-  stdout. Fix (two layers): (1) `engine_sdcpp.go` keeps a **no-op callback**
-  installed whenever not rendering (`ifg_silence_progress`, called before
-  `new_sd_ctx` and restored after each render) so sd.cpp never printf's; (2)
-  `runMCP` also dups the real stdout for the transport and repoints fd 1 at stderr
-  (mcptool's `serve.GuardStdout`, as `mcpClaim` in `mcp.go`) as defense-in-depth. Verify with a stdio
-  client (open→generate→check_job→PNG; the probe clients of nlink-jp/mcp's
-  `mcpprobe` open it in either era); a blank/garbage line on the response
-  stream means something reached stdout anyway.
+- **sd.cpp's API is options + DGL since master-1258 (ADR-0014).** Settings are
+  named keys on opaque option objects (`sd_opt_set_string(opt, "sample.method",
+  …)`); a setter rejects an unknown key or bad value, and `opts` in
+  `engine_sdcpp.go` returns that as an error — never ignore one. Results are
+  `sd_result_t` with U8 `[C,W,H]` tensors. The keys are in sd.cpp's
+  `docs/guides/c_api.md`. Enum helpers are gone: sampler/scheduler/wtype names
+  are lists in `names.go` (wtype goes to ggml's spelling, `q4_k` → `q4_K`);
+  `TestNamesAcceptedBySdcpp` (engine build) sets each one.
+- **Contexts load lazily.** `sd_ctx_create` returns at once; the first render
+  loads the weights (stage `loading`), later renders reuse them. `Open` calls
+  `sd_ctx_supports_image_generation` (family detection, no weights) so a file
+  that is not an image model still fails at `Open`.
+- **SLG and canny are DGL programs (ADR-0014).** The C API lost both. SLG
+  (`SLGScale > 0`, SD3 only, no img2img/ControlNet/hires) runs a program
+  `slgprogram.go` writes in the shape of sd.cpp's `src/api/templates/image.dgl`,
+  on `sd_ctx_get_dgl_ctx` (models shared with ordinary renders). Model paths must
+  be literals in DGL source (JSON-escaped); prompts go in as input bindings.
+  **When the pin moves, run `IMAGE_FORGE_TEST_MODELS_DIR=<models dir> make
+  test-engine`**: SLG at scale 0 must give the same bytes as
+  `sd_generate_image` and load nothing again (several settings), every name
+  in `names.go` must be accepted, and quantizing must work. Canny is
+  `image::canny` on a standalone DGL context — the same `sd::preprocess_canny`.
+- **Flash attention: set `flash_attn_mode` explicitly.** Left unset, sd.cpp's
+  auto turns it on for Metal; image-forge passes `on`/`off` from `FlashAttn`.
+- **Render progress comes from the context's progress callback**
+  (`sd_ctx_set_progress_callback`, stages `executing`/`loading`/`preparing`/
+  `sampling`/`vae_decode`/…). Only `sampling` carries its pass
+  (`sd_sampling_progress_t.sample_pass`); `generationProgress` (`progress.go`,
+  pure, tested without cgo) remembers the last one for the other stages, maps
+  passes to images (N base passes, then N hires passes; `passOffset` for the
+  one-run-per-image SLG batch), keeps the fraction rising, and holds it at 0.95
+  until the decode after the last pass. The standalone `upscale` reports tiles
+  through the upscaler's own callback (`tileProgress`).
+- **sd.cpp prints progress to stdout unless a callback is registered
+  (critical)**: with none, it shows its built-in console bar on **fd 1**, which
+  corrupts the `mcp` JSON-RPC stream. `Open` and `Upscale` register the callback
+  right away with `console_progress` off and no sink (`ifg_ctx_progress(ctx,
+  nil)`), and a render only swaps the sink. Defense-in-depth: `runMCP` dups the
+  real stdout for the transport and repoints fd 1 at stderr (mcptool's
+  `serve.GuardStdout`, as `mcpClaim` in `mcp.go`). Verify with a stdio client
+  (open→generate→check_job→PNG; the probe clients of nlink-jp/mcp's
+  `mcpprobe`); a blank/garbage line on the response stream means something
+  reached stdout anyway.
 - **sd.cpp drops all logs unless a log callback is registered.** That includes
   ggml's errors (e.g. "kernel not found"), so a backend abort shows only a
   backtrace. `installLog` in `engine_sdcpp.go` registers one at every entry
   point (Open / Upscale / Quantize) and forwards WARN+ERROR to **stderr**;
   `IMAGE_FORGE_SDCPP_LOG=verbose` forwards everything. Start any "it just
   crashes" investigation there.
-- **The vendored ggml carries one local patch (ADR-0011).** sd.cpp
-  (master-1090) keeps F8_E4M3/E5M2 tensors at one byte; ggml's Metal
-  `supports_op` said yes to `mul_mat` with an FP8 weight though there is no
-  kernel for it, so every FLUX / SD3.5 render (`t5xxl_fp8_e4m3fn`) and every
-  imported FP8 checkpoint aborted. `third_party/patches/0001-…` makes it
-  decline, and sd.cpp's own per-call cast runs. Patches live in
-  `third_party/patches/` with a `series` file; `make deps` applies them and
-  `make verify-vendor` (run by every `build-engine`) fails unless the vendored
-  checkout and every submodule inside it sit on their pinned commits, hold no
-  untracked file, and differ from those commits only by the patches — never edit the vendored tree by
-  hand. **To move the sd.cpp pin: `scripts/vendor-patches.sh revert`, move it,
-  `make deps`**; if the patch no longer applies, render `flux1-schnell` without
-  it before deciding. A conversion through `tensor_type_rules` was tried first
-  and is not enough: sd.cpp exempts input/output layers and embedders from any
-  rule. The submodule is `ignore = dirty` in `.gitmodules` for this reason.
+- **The vendored ggml carries one local patch (ADR-0011, narrowed by
+  ADR-0014).** ggml's Metal `supports_op` claimed FP8 matrix products it has no
+  kernel for, aborting every FLUX / SD3.5 render. Since master-1258 ggml
+  declines `F8_E4M3` itself; `third_party/patches/0001-…` now declines only
+  `F8_E5M2` (matrix products and row lookups), and sd.cpp's per-call cast runs.
+  Patches live in `third_party/patches/` with a `series` file; `make deps`
+  applies them and `make verify-vendor` (run by every `build-engine`) fails
+  unless the vendored checkout and every submodule inside it sit on their
+  pinned commits (as the index records them — stage a moved pointer), hold no
+  untracked file, and differ from those commits only by the patches — never
+  edit the vendored tree by hand. **To move the sd.cpp pin:
+  `scripts/vendor-patches.sh revert`, move it, `git submodule update --init
+  --recursive` inside it, `make deps`**; if the patch no longer applies, check
+  whether upstream now declines the type itself (render `flux1-schnell` and
+  `sd35-medium`) before deciding. The submodule is `ignore = dirty` in
+  `.gitmodules` for this reason.
 - **Build sd.cpp with `-DSD_METAL=ON`, not `-DGGML_METAL=ON`.** Only the former
   compiles sd.cpp's own Metal extensions (`src/core/metal`, INT8 kernels). `make deps`
   runs on every engine build: it applies the vendored patches and lets cmake
   decide what is stale, so a moved pin or a changed patch is rebuilt without
   any manual step.
-- **sd.cpp's C API changed at master-1090**: `generate_image` and `upscale`
-  return one `sd_image_generation_result_t*` that owns the pixels, freed with
-  `free_sd_image_generation_result` (no per-image `free`).
+- **`make deps` builds with `SD_JOBS` (default 4) parallel jobs, WebP/WebM
+  off.** An unbounded `-j` takes every core for many minutes. The configure
+  step runs only when `build/CMakeCache.txt` is missing; after changing a cmake
+  option, reconfigure by hand (`cmake -S … -B … -D…`) rather than `--fresh`,
+  which rebuilds everything.
 - **CGO static link is proven** (ADR-0001): `make build-engine` links sd.cpp + ggml
   + Metal into one 4.7 MB binary (verified on M2 Max, `image-forge version` inits
   Metal). `make deps` builds the sd.cpp static libs; the CGO flags live in
@@ -344,12 +366,11 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   editing (reference images + `llm_vision_path`). A diffusers-format LoRA with
   no alpha keys (`anime-fusal-qwen-image-2.1`) loads and applies as is.
 - **Flow/DiT guidance knobs (`Request.Guidance`/`FlowShift`/`SLGScale`/`ImgCFG`).**
-  Map to `g.sample_params.guidance.distilled_guidance` / `.flow_shift` / `.slg` /
-  `.img_cfg`. Each 0 keeps sd.cpp's default; sd.cpp ignores knobs that don't apply to
-  the loaded arch (distilled/flow are no-ops for SDXL/SD1.5; SLG is DiT-only). SLG
-  needs a skip-layers array — a package-level `slgSD35Layers = [7,8,9]` (stable
-  address) is passed only while `generate_image` runs, which never retains it.
-  Exposed as `gen --guidance/--flow-shift/--slg-scale/--img-cfg`, serve JSON, and MCP.
+  Map to `sample.guidance.distilled_guidance` / `sample.flow_shift` /
+  (SLG: the DGL program above) / `sample.guidance.img_cfg`. Each 0 keeps
+  sd.cpp's default; sd.cpp ignores knobs that don't apply to the loaded arch.
+  Exposed as `gen --guidance/--flow-shift/--slg-scale/--img-cfg`, serve JSON,
+  and MCP.
 - **Catalog source ids are provisional** (RFP stage) — verify each HF/Civitai id
   before wiring `pull`.
 - **Secrets**: `HF_TOKEN` / `CIVITAI_TOKEN` via env/config only — never commit.

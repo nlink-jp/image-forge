@@ -28,7 +28,7 @@ PKGS := $(shell go list ./... 2>/dev/null | grep -v '/third_party/')
 CODESIGN_IDENTITY ?= Developer ID Application
 NOTARY_PROFILE    ?= nlink-jp-notary
 
-.PHONY: build build-engine build-all package verify-release verify-vendor deps test fmt vet clean clean-deps vuln
+.PHONY: build build-engine build-all package verify-release verify-vendor deps test test-engine fmt vet clean clean-deps vuln
 
 ## build: scaffold binary (no diffusion runtime)
 build:
@@ -48,7 +48,7 @@ build-engine: deps verify-vendor
 deps:
 	@scripts/vendor-patches.sh apply
 	@test -f $(SD_BUILD)/CMakeCache.txt || cmake -S $(SD_DIR) -B $(SD_BUILD) -DCMAKE_BUILD_TYPE=Release \
-		-DSD_METAL=ON -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_EXAMPLES=OFF
+		-DSD_METAL=ON -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_EXAMPLES=OFF -DSD_WEBP=OFF -DSD_WEBM=OFF
 	@cmake --build $(SD_BUILD) --config Release -j $(SD_JOBS)
 
 ## verify-vendor: the vendored trees are exactly the pinned upstream plus the
@@ -112,6 +112,15 @@ verify-release:
 
 test:
 	go test $(PKGS)
+
+## test-engine: the engine package's tests against the linked sd.cpp — the
+## names image-forge offers and, with IMAGE_FORGE_TEST_MODELS_DIR set to the
+## models folder (sd35-medium and sd15-emaonly pulled), that the SLG program
+## renders what sd_generate_image renders (ADR-0014) and that quantizing
+## works. Run it whenever the sd.cpp pin moves.
+test-engine: deps verify-vendor
+	CGO_ENABLED=1 go test -tags cgo_sdcpp -count=1 -v ./internal/engine/ -run 'Sdcpp'
+
 
 fmt:
 	go fmt $(PKGS)

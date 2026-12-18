@@ -5,21 +5,22 @@ import "fmt"
 // generationProgress turns sd.cpp's generation events into one fraction that
 // only rises, and a message that names the phase.
 //
-// sd.cpp's older progress callback carried only (step, steps): it fired for
-// every sampling step and again for every tile of a tiled VAE decode or ESRGAN
-// pass, so after sampling the fraction fell back toward 0 and the message
-// called tiles "steps" ("step 140/140" for an 8-step render). Its generation
-// events name the stage and count sampling passes instead. A generation of N
-// images samples N passes, and N more when hires.fix runs: pass k of the
-// first N is image k, pass N+k is image k's hires pass. Sampling fills the
-// fraction up to sampledShare; what follows (decoding) holds it there, and
-// the session reports 1 when the images are written.
+// sd.cpp counts the sampling passes of a request. A generation of N images
+// samples N passes, and twice as many with hires.fix, where since master-1258
+// each image is finished before the next starts: without hires pass k is image
+// k; with it, pass 2k-1 is image k and pass 2k its hires pass. Sampling fills
+// the fraction up to sampledShare; what follows (decoding) holds it there,
+// and the session reports 1 when the images are written.
 //
 // Pure (no cgo) so it is tested without the runtime.
 type generationProgress struct {
 	batch int
 	hires bool
 	last  float64
+	pass  int // the last sampling pass seen
+	// passOffset is added to each sampling pass: a batch rendered as one run
+	// per image (the SLG programs) samples pass 1 in every run.
+	passOffset int
 }
 
 // sampledShare is the fraction sampling fills; decoding and writing the
@@ -36,11 +37,29 @@ func newGenerationProgress(batch int, hires bool) *generationProgress {
 // event maps one generation event to the fraction and message to report.
 // pass counts sampling passes from 1; completed and total count the steps of
 // the current pass (total 0 means unknown).
+//
+// Since master-1258 only a sampling event carries its pass; a caller passes a
+// pass below 1 for the others, and the last sampling pass stands in for it.
 func (g *generationProgress) event(stage, detail string, pass int, completed, total int64) (float64, string) {
+	if stage == "sampling" && pass > 0 {
+		pass += g.passOffset
+		g.pass = pass
+	} else if pass < 1 {
+		pass = g.pass
+	}
 	var msg string
 	switch stage {
 	case "sampling":
 		msg = g.sampling(pass, completed, total)
+	case "executing":
+		msg = "starting"
+	case "loading":
+		// Since master-1258 a context loads its models on the first render,
+		// counting tensors; later renders reuse them and skip this stage.
+		msg = "loading the model"
+		if total > 0 {
+			msg = fmt.Sprintf("loading the model (%d/%d tensors)", completed, total)
+		}
 	case "preparing":
 		// sd.cpp passes its LoRA step ("loras") whether or not any LoRA
 		// was asked for, so it is not named apart.
@@ -66,6 +85,9 @@ func (g *generationProgress) event(stage, detail string, pass int, completed, to
 		}
 	case "upscaling":
 		msg = "upscaling for hires.fix"
+	case "tiling":
+		// A pass over tiles: hires.fix's upscale, or a tiled VAE.
+		msg = "processing tiles"
 	default:
 		msg = stage
 	}
@@ -102,8 +124,11 @@ func (g *generationProgress) sampling(pass int, completed, total int64) string {
 		return steps
 	}
 	image, phase := pass, ""
-	if pass > g.batch {
-		image, phase = pass-g.batch, "hires "
+	if g.hires {
+		image = (pass + 1) / 2
+		if pass%2 == 0 {
+			phase = "hires "
+		}
 	}
 	if g.batch == 1 {
 		return phase + steps
