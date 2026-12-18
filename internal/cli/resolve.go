@@ -596,6 +596,14 @@ func applyProfile(modelPath, regVAE, prompt string, seed int64, batch int, initI
 	if ov.Negative != nil {
 		neg = *ov.Negative
 	}
+	// A model's own sigma schedule fixes its step count; asking for another
+	// step count drops it for the scheduler.
+	var sigmas []float64
+	steps := orInt(ov.Steps, prof.Steps)
+	if len(prof.Sigmas) > 0 && ov.Steps == nil {
+		sigmas = prof.Sigmas
+		steps = len(sigmas) - 1
+	}
 	return engine.Request{
 		Prompt:    finalPrompt,
 		Negative:  neg,
@@ -608,7 +616,9 @@ func applyProfile(modelPath, regVAE, prompt string, seed int64, batch int, initI
 		InitImage: initImg,
 		Strength:  strength,
 		ClipSkip:  orInt(ov.ClipSkip, prof.ClipSkip),
-		Steps:     orInt(ov.Steps, prof.Steps),
+		Steps:     steps,
+		Sigmas:    sigmas,
+		Scheduler: prof.Scheduler,
 		Width:     orInt(ov.Width, prof.Width),
 		Height:    orInt(ov.Height, prof.Height),
 		CFG:       orFloat(ov.CFG, prof.CFG),

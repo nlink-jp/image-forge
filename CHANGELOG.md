@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A model's profile can set its scheduler and its own sigma schedule.** A
+  catalog entry now carries a sampler, a scheduler or a fixed list of sigmas
+  (as distilled models such as Qwen-Image-2.1 Turbo need), and `gen`, `serve`
+  and the MCP `generate` tool use them unless told otherwise. `--scheduler`
+  still wins; `--steps` replaces a fixed sigma list with the scheduler at that
+  step count. The sigmas used are recorded in the PNG's image-forge metadata.
+
 ### Changed
 
 - **The engine is stable-diffusion.cpp `master-1258`** (from `master-1090`),
@@ -23,6 +32,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   with `--init`/`--mask`, ControlNet or hires.fix, or on a model that is not
   SD3.5, is refused with an error that says so. The same applies to `serve`
   and the MCP `generate` tool.
+- **A profile says a negative prompt applies whenever its CFG is not 1.**
+  Base models in a distilled family (`anima-yume`, `nova-anime-am`,
+  `anima-gem`) run real CFG but were listed as taking no negative prompt.
 - **`make deps` compiles with 4 parallel jobs** (`SD_JOBS` to change it)
   instead of one per core, and leaves out WebP/WebM support, which image-forge
   does not use. `make test-engine` runs the engine's tests against the linked

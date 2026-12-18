@@ -510,3 +510,19 @@ func TestAnimeFusalQwenImage21Entry(t *testing.T) {
 		t.Error("the LoRA is listed without its base model")
 	}
 }
+
+func TestEntryProfileOverrides(t *testing.T) {
+	e := Entry{Name: "x", Arch: profile.ArchQwenImage21, CFG: 1, Sampler: "euler_a", Scheduler: "simple",
+		Sigmas: []float64{1, 0.5, 0}}
+	p := e.Profile()
+	if p.Sampler != "euler_a" || p.Scheduler != "simple" || p.Steps != 2 || len(p.Sigmas) != 3 {
+		t.Errorf("overrides not applied: %+v", p)
+	}
+	if p.NegativeOK {
+		t.Error("CFG 1: a negative prompt has no effect")
+	}
+	// A base model of a distilled family runs real CFG and takes a negative.
+	if p := (Entry{Name: "y", Arch: profile.ArchAnima, CFG: 4.5}).Profile(); !p.NegativeOK {
+		t.Error("CFG 4.5 on a turbo arch: NegativeOK should follow the CFG")
+	}
+}

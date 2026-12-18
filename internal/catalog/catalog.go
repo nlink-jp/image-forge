@@ -84,10 +84,13 @@ type Entry struct {
 	MinRAMGB     int // baseline RAM to run (with the recommended quantization)
 	RecRAMGB     int // RAM for a comfortable fp16 / large run
 	Source       Source
-	ClipSkip     int     // override on top of profile.ArchDefaults(Arch)
-	Steps        int     // sampling-steps override (0 = arch default); e.g. non-distilled FLUX.1-dev needs ~20, not schnell's 4
-	CFG          float64 // CFG override (0 = arch default)
-	PromptPrefix string  // e.g. Pony-family score tags
+	ClipSkip     int       // override on top of profile.ArchDefaults(Arch)
+	Steps        int       // sampling-steps override (0 = arch default); e.g. non-distilled FLUX.1-dev needs ~20, not schnell's 4
+	CFG          float64   // CFG override (0 = arch default)
+	Sampler      string    // sampler override ("" = arch default)
+	Scheduler    string    // scheduler override ("" = sd.cpp's choice)
+	Sigmas       []float64 // the model's own sigma schedule (see profile.Profile.Sigmas)
+	PromptPrefix string    // e.g. Pony-family score tags
 	Notes        string
 	Experimental bool // e.g. v-pred models pending sd.cpp verification
 
@@ -210,9 +213,23 @@ func (e Entry) Profile() profile.Profile {
 	if e.CFG != 0 {
 		p.CFG = e.CFG
 	}
+	if e.Sampler != "" {
+		p.Sampler = e.Sampler
+	}
+	if e.Scheduler != "" {
+		p.Scheduler = e.Scheduler
+	}
+	if len(e.Sigmas) > 0 {
+		p.Sigmas = e.Sigmas
+		p.Steps = len(e.Sigmas) - 1
+	}
 	if e.PromptPrefix != "" {
 		p.PromptPrefix = e.PromptPrefix
 	}
+	// A negative prompt changes the result only under real CFG: an entry that
+	// overrides a distilled arch's CFG 1 (a base model of a turbo family)
+	// takes one, and one that sets CFG 1 does not.
+	p.NegativeOK = p.CFG != 1
 	p.HiresEnabled = e.HiresEnabled
 	p.HiresScale = e.HiresScale
 	p.HiresDenoise = e.HiresDenoise

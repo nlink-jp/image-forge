@@ -186,6 +186,19 @@ func (o *opts) float(key string, v float64) {
 	o.check(C.sd_opt_set_float(o.p, ck, C.double(v)), key)
 }
 
+func (o *opts) floats(key string, v []float64) {
+	if len(v) == 0 {
+		return
+	}
+	f := make([]C.float, len(v))
+	for i, x := range v {
+		f[i] = C.float(x)
+	}
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	o.check(C.sd_opt_set_floats(o.p, ck, &f[0], C.size_t(len(f))), key)
+}
+
 func (o *opts) bool(key string, v bool) {
 	ck := C.CString(key)
 	defer C.free(unsafe.Pointer(ck))
@@ -432,7 +445,10 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 	if req.Height > 0 {
 		o.int("height", int64(req.Height))
 	}
-	if req.Steps > 0 {
+	if len(req.Sigmas) > 0 {
+		// A model's own schedule; sd.cpp takes the step count from it.
+		o.floats("sample.sigmas", req.Sigmas)
+	} else if req.Steps > 0 {
 		o.int("sample.steps", int64(req.Steps))
 	}
 	if req.CFG > 0 {
@@ -637,6 +653,8 @@ func (s *sdSession) renderSLG(ctx context.Context, req Request, events chan<- Ev
 		return errors.New("sdcpp: skip-layer guidance cannot be combined with ControlNet")
 	case req.Hires:
 		return errors.New("sdcpp: skip-layer guidance cannot be combined with hires.fix")
+	case len(req.Sigmas) > 0:
+		return errors.New("sdcpp: skip-layer guidance cannot be combined with a model's own sigma schedule")
 	}
 	batch := max(req.Batch, 1)
 	dgl := C.sd_ctx_get_dgl_ctx(s.ctx)

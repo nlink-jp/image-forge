@@ -58,6 +58,9 @@ type Request struct {
 	ImgCFG    float64
 	ModelPath string
 	VAEPath   string
+	// Sigmas is an explicit sigma schedule (len = steps + 1); it replaces
+	// Steps and Scheduler in sd.cpp. Empty uses the scheduler.
+	Sigmas    []float64
 	LoRAs     []LoRA
 	InitImage string  // img2img source; empty => txt2img
 	Strength  float64 // img2img denoise strength

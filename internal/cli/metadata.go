@@ -101,21 +101,22 @@ func a1111Parameters(req engine.Request, modelName string) string {
 // Input images (img2img init, ControlNet control) are not recorded at all; only
 // the parameters that shaped the render.
 type imgforgeMeta struct {
-	Version    string   `json:"version"`
-	Model      string   `json:"model"`
-	Prompt     string   `json:"prompt"`
-	Negative   string   `json:"negative"`
-	Seed       int64    `json:"seed"`
-	Steps      int      `json:"steps"`
-	CFG        float64  `json:"cfg"`
-	Width      int      `json:"width"`
-	Height     int      `json:"height"`
-	Sampler    string   `json:"sampler"`
-	Scheduler  string   `json:"scheduler,omitempty"`
-	ClipSkip   int      `json:"clip_skip"`
-	Prediction string   `json:"prediction,omitempty"`
-	VAE        string   `json:"vae,omitempty"` // identifier, never a path
-	LoRAs      []string `json:"loras,omitempty"`
+	Version    string    `json:"version"`
+	Model      string    `json:"model"`
+	Prompt     string    `json:"prompt"`
+	Negative   string    `json:"negative"`
+	Seed       int64     `json:"seed"`
+	Steps      int       `json:"steps"`
+	CFG        float64   `json:"cfg"`
+	Width      int       `json:"width"`
+	Height     int       `json:"height"`
+	Sampler    string    `json:"sampler"`
+	Scheduler  string    `json:"scheduler,omitempty"`
+	Sigmas     []float64 `json:"sigmas,omitempty"`
+	ClipSkip   int       `json:"clip_skip"`
+	Prediction string    `json:"prediction,omitempty"`
+	VAE        string    `json:"vae,omitempty"` // identifier, never a path
+	LoRAs      []string  `json:"loras,omitempty"`
 	// Credit is the attribution text a model's license requires, combined across
 	// every model that shaped the render (base model + LoRAs). Empty when nothing
 	// in use requires attribution. It is a record, not machine-readable state:
@@ -171,6 +172,7 @@ func imageForgeJSON(req engine.Request, modelName, prediction string, names, cre
 		Height:     req.Height,
 		Sampler:    req.Sampler,
 		Scheduler:  req.Scheduler,
+		Sigmas:     req.Sigmas,
 		ClipSkip:   req.ClipSkip,
 		Prediction: prediction,
 		VAE:        modelIdent(req.VAEPath, names),

@@ -136,7 +136,9 @@ func runGen(args []string) error {
 	req.ControlImage = *ctrlImg
 	req.ControlStrength = *ctrlStr
 	req.Canny = *canny
-	req.Scheduler = *scheduler
+	if set["scheduler"] {
+		req.Scheduler = *scheduler
+	}
 	// Flow-matching / distilled guidance knobs (Flux & SD3.5); 0 = keep the default.
 	req.Guidance = *guidance
 	req.FlowShift = *flowShift

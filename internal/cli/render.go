@@ -97,7 +97,7 @@ func buildRender(r RenderRequest) (engine.Request, engine.OpenParams, string, in
 		ClipSkip: r.ClipSkip, VAE: r.VAE,
 	}
 	req := applyProfile(res.Path, res.VAEPath, r.Prompt, seed, batch, r.Init, strength, loras, out, res.Profile, ov)
-	if r.Scheduler != nil {
+	if r.Scheduler != nil && *r.Scheduler != "" {
 		req.Scheduler = *r.Scheduler
 	}
 	if err := validateSamplerScheduler(req.Sampler, req.Scheduler); err != nil {

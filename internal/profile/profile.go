@@ -58,12 +58,18 @@ const (
 
 // Profile is the resolved generation settings for a model.
 type Profile struct {
-	Name         string
-	Arch         Arch
-	Prediction   Prediction
-	VAE          string // path/ref to a dedicated VAE (e.g. sdxl fp16-fix)
-	ClipSkip     int
-	Sampler      string
+	Name       string
+	Arch       Arch
+	Prediction Prediction
+	VAE        string // path/ref to a dedicated VAE (e.g. sdxl fp16-fix)
+	ClipSkip   int
+	Sampler    string
+	// Scheduler is the model's noise schedule; "" leaves sd.cpp's choice.
+	Scheduler string
+	// Sigmas, when set, is the model's own sigma schedule (one more value
+	// than steps), e.g. a distilled model's fixed 8-step list. It replaces
+	// Steps and Scheduler unless the user asks for a step count.
+	Sigmas       []float64
 	Steps        int
 	CFG          float64
 	Width        int
