@@ -18,6 +18,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
   against that hash before it is installed. A mismatch removes the partial
   file and stops the pull rather than installing it. Files a source gives
   no hash for (small files kept in git, plain URLs) are handled as before.
+- **Two catalog sources point at their repositories' current names.**
+  Comfy-Org renamed `z_image_turbo` to `Z-Image-Turbo` and
+  `stable-diffusion-3.5-fp8` to `stable-diffusion-3.5`. Hugging Face still
+  redirects the old names; the files and their hashes are unchanged.
 
 ## [0.34.0] - 2026-12-18
 
