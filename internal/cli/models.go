@@ -555,6 +555,15 @@ func normalizeKind(s string) (string, error) {
 
 // haveFile reports whether path is an already-downloaded, non-empty file we can
 // reuse instead of re-fetching (checkpoints run to several GB).
+// sourceWant asks a Hugging Face URL what the file is (see download.HFWant);
+// any other URL says nothing checkable.
+func sourceWant(u, token string) (download.Want, error) {
+	if !strings.HasPrefix(u, "https://huggingface.co/") {
+		return download.Want{}, nil
+	}
+	return download.HFWant(u, token)
+}
+
 func haveFile(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Size() > 0
@@ -651,6 +660,7 @@ func modelsPull(args []string) error {
 		url        string
 		filename   string
 		fetchToken string
+		want       download.Want
 	)
 	if strings.HasPrefix(srcRef, "civitai:") {
 		vid := strings.TrimPrefix(srcRef, "civitai:")
@@ -658,7 +668,7 @@ func modelsPull(args []string) error {
 		if ctok == "" {
 			return fmt.Errorf("models pull: Civitai downloads require a token — set CIVITAI_TOKEN or civitai_token in config")
 		}
-		url, filename, err = download.CivitaiResolve(vid, ctok)
+		url, filename, want, err = download.CivitaiResolve(vid, ctok)
 		if err != nil {
 			return err
 		}
@@ -672,6 +682,9 @@ func modelsPull(args []string) error {
 			return err
 		}
 		fetchToken = conf.ResolveHFToken()
+		if want, err = sourceWant(url, fetchToken); err != nil {
+			return fmt.Errorf("models pull: %w", err)
+		}
 	}
 	if regName == "" {
 		regName = strings.TrimSuffix(filename, filepath.Ext(filename))
@@ -698,8 +711,11 @@ func modelsPull(args []string) error {
 	// a generic upstream basename — e.g. diffusion_pytorch_model.safetensors (xinsir
 	// ControlNet) or pytorch_lora_weights.safetensors (the LCM LoRAs) — don't collide
 	// in the models dir and silently reuse each other's bytes.
-	dest := filepath.Join(store.ModelsDir(), regName+filepath.Ext(filename))
-	if haveFile(dest) {
+	dest, have, err := placeFile(store.ModelsDir(), regName+filepath.Ext(filename), want, download.FileSHA256)
+	if err != nil {
+		return fmt.Errorf("models pull: %w", err)
+	}
+	if have {
 		// Already downloaded (possibly under another registered name) — reuse it
 		// instead of re-fetching several GB.
 		fmt.Fprintf(os.Stderr, "have %s (skipping download)\n", filename)
@@ -707,7 +723,7 @@ func modelsPull(args []string) error {
 		// Log the filename, not the URL — a Civitai download URL carries the token.
 		fmt.Fprintf(os.Stderr, "pulling %s\n  -> %s\n", filename, dest)
 		lastBucket := -1
-		err = download.Fetch(url, dest, fetchToken, func(f float64) {
+		err = download.Fetch(url, dest, fetchToken, want, func(f float64) {
 			if b := int(f * 100); b/5 != lastBucket {
 				lastBucket = b / 5
 				fmt.Fprintf(os.Stderr, "\r  %3d%%", int(f*100))
@@ -724,12 +740,19 @@ func modelsPull(args []string) error {
 	var vaePath string
 	if vaeSrc != "" {
 		if vURL, vName, verr := download.Resolve("hf:" + vaeSrc); verr == nil {
-			vDest := filepath.Join(store.ModelsDir(), vName)
-			if haveFile(vDest) {
+			vWant, err := sourceWant(vURL, conf.ResolveHFToken())
+			if err != nil {
+				return fmt.Errorf("models pull: VAE: %w", err)
+			}
+			vDest, vHave, err := placeFile(store.ModelsDir(), vName, vWant, download.FileSHA256)
+			if err != nil {
+				return fmt.Errorf("models pull: VAE: %w", err)
+			}
+			if vHave {
 				fmt.Fprintf(os.Stderr, "have VAE %s (skipping download)\n", vName)
 			} else {
 				fmt.Fprintf(os.Stderr, "pulling VAE %s\n", vName)
-				if err := download.Fetch(vURL, vDest, conf.ResolveHFToken(), nil); err != nil {
+				if err := download.Fetch(vURL, vDest, conf.ResolveHFToken(), vWant, nil); err != nil {
 					return fmt.Errorf("models pull: VAE download: %w", err)
 				}
 			}
@@ -779,6 +802,7 @@ func pullMultiComponent(e catalog.Entry, regName string, conf config.Config) err
 		}
 		var (
 			url, name string
+			want      download.Want
 			err       error
 			fetchTok  = hfToken
 		)
@@ -787,22 +811,31 @@ func pullMultiComponent(e catalog.Entry, regName string, conf config.Config) err
 			if ctok == "" {
 				return "", fmt.Errorf("Civitai component requires a token — set CIVITAI_TOKEN or civitai_token in config")
 			}
-			url, name, err = download.CivitaiResolve(vid, ctok)
+			url, name, want, err = download.CivitaiResolve(vid, ctok)
 			fetchTok = "" // the token is embedded in the URL
 		} else {
 			url, name, err = download.Resolve("hf:" + ref)
+			if err == nil {
+				want, err = sourceWant(url, hfToken)
+			}
 		}
 		if err != nil {
 			return "", err
 		}
-		dest := filepath.Join(store.ModelsDir(), name)
-		if haveFile(dest) {
-			fmt.Fprintf(os.Stderr, "have %s (skipping)\n", name)
+		// Components share generic basenames across repositories (ae.safetensors
+		// is the FLUX.1 VAE in one and the FLUX.2 VAE in another): placeFile
+		// reuses a file only when it is the one this source describes.
+		dest, have, err := placeFile(store.ModelsDir(), name, want, download.FileSHA256)
+		if err != nil {
+			return "", err
+		}
+		if have {
+			fmt.Fprintf(os.Stderr, "have %s (skipping)\n", filepath.Base(dest))
 			return dest, nil
 		}
 		fmt.Fprintf(os.Stderr, "pulling %s\n", name)
 		last := -1
-		err = download.Fetch(url, dest, fetchTok, func(f float64) {
+		err = download.Fetch(url, dest, fetchTok, want, func(f float64) {
 			if b := int(f * 100); b/5 != last {
 				last = b / 5
 				fmt.Fprintf(os.Stderr, "\r  %3d%%", int(f*100))

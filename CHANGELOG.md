@@ -6,6 +6,19 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`models pull` no longer reuses a different file that has the same name.**
+  Weight files are reused by name, and upstream names are not unique:
+  `ae.safetensors` is the FLUX.1 VAE in one repository and the FLUX.2 VAE in
+  another. A file already in the models folder is now reused only when its
+  SHA-256 matches the one the source publishes (Hugging Face's LFS hash, or
+  the hash Civitai records). Otherwise the new file is stored beside it as
+  `<name>-<first 12 hex of its SHA-256>`. Every download is also checked
+  against that hash before it is installed. A mismatch removes the partial
+  file and stops the pull rather than installing it. Files a source gives
+  no hash for (small files kept in git, plain URLs) are handled as before.
+
 ## [0.34.0] - 2026-12-18
 
 ### Added

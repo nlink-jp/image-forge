@@ -1,6 +1,16 @@
 package download
 
-import "testing"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestCivitaiTokenURL(t *testing.T) {
 	base := "https://civitai.com/api/download/models/123"
@@ -83,5 +93,88 @@ func TestResolve(t *testing.T) {
 		if url != c.wantURL || name != c.wantName {
 			t.Errorf("%q: got (%q,%q), want (%q,%q)", c.ref, url, name, c.wantURL, c.wantName)
 		}
+	}
+}
+
+func TestNormSHA256(t *testing.T) {
+	sum := "868FE7B343CC8F3A19DBCFCAFBC3D5F888802BE3F89BD81B65B3621A066CE8F3"
+	if got := normSHA256(`"` + sum + `"`); got != strings.ToLower(sum) {
+		t.Errorf("quoted upper-case sha256: got %q", got)
+	}
+	for _, bad := range []string{"", `"3d4abc01afb763dfa4a07acb64107a80f90e0527"`, `W/"abc"`, sum + "00"} {
+		if got := normSHA256(bad); got != "" {
+			t.Errorf("%q: got %q, want empty", bad, got)
+		}
+	}
+}
+
+func TestHFWant(t *testing.T) {
+	const sum = "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Errorf("method %s: HFWant must not download", r.Method)
+		}
+		switch r.URL.Path {
+		case "/old/repo/resolve/main/ae.safetensors": // a renamed repository
+			w.Header().Set("Location", "/new/repo/resolve/main/ae.safetensors")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		case "/new/repo/resolve/main/ae.safetensors": // LFS: headers on the CDN redirect
+			w.Header().Set("X-Linked-Etag", `"`+sum+`"`)
+			w.Header().Set("X-Linked-Size", "336211292")
+			w.Header().Set("Location", "https://cdn.example/blob")
+			w.WriteHeader(http.StatusFound)
+		case "/new/repo/resolve/main/README.md": // kept in git: a sha1
+			w.Header().Set("X-Linked-Etag", `"3d4abc01afb763dfa4a07acb64107a80f90e0527"`)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	got, err := HFWant(srv.URL+"/old/repo/resolve/main/ae.safetensors", "")
+	if err != nil || got != (Want{SHA256: sum, Size: 336211292}) {
+		t.Errorf("LFS via rename: got %+v err=%v", got, err)
+	}
+	got, err = HFWant(srv.URL+"/new/repo/resolve/main/README.md", "")
+	if err != nil || got.Known() {
+		t.Errorf("git file: got %+v err=%v, want unknown", got, err)
+	}
+	if _, err = HFWant(srv.URL+"/missing", ""); err == nil {
+		t.Error("404: want an error")
+	}
+}
+
+func TestFetchVerifies(t *testing.T) {
+	body := []byte("weights")
+	h := sha256.Sum256(body)
+	sum := hex.EncodeToString(h[:])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(body)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+
+	dest := filepath.Join(dir, "ok.safetensors")
+	if err := Fetch(srv.URL, dest, "", Want{SHA256: sum, Size: int64(len(body))}, nil); err != nil {
+		t.Fatalf("matching file: %v", err)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "weights" {
+		t.Errorf("dest holds %q", b)
+	}
+
+	bad := filepath.Join(dir, "bad.safetensors")
+	other := strings.Repeat("0", 64)
+	err := Fetch(srv.URL, bad, "", Want{SHA256: other}, nil)
+	if !errors.Is(err, ErrMismatch) {
+		t.Fatalf("mismatch: err=%v", err)
+	}
+	for _, p := range []string{bad, bad + ".part"} {
+		if _, serr := os.Stat(p); !os.IsNotExist(serr) {
+			t.Errorf("%s left behind after a mismatch", filepath.Base(p))
+		}
+	}
+	if err := Fetch(srv.URL, filepath.Join(dir, "size.safetensors"), "", Want{SHA256: sum, Size: 99}, nil); !errors.Is(err, ErrMismatch) {
+		t.Errorf("size mismatch: err=%v", err)
 	}
 }
