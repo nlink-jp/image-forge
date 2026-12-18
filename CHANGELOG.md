@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-18
+
 ### Added
 
 - **`anima-gem`** — Anima-Gem-2.9B v1.1, a pure-2D anime model post-trained
