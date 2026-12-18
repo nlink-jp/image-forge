@@ -14,6 +14,11 @@ SD_DIR   := third_party/stable-diffusion.cpp
 SD_BUILD := $(SD_DIR)/build
 SD_LIB   := $(SD_BUILD)/libstable-diffusion.a
 
+# Parallel compile jobs for the sd.cpp build. Bounded on purpose: an unbounded
+# `-j` starts one compiler per translation unit at once and takes every core
+# (and a lot of memory) for many minutes. Override with `make deps SD_JOBS=8`.
+SD_JOBS ?= 4
+
 # Exclude the vendored sd.cpp submodule from go tooling (it carries stray Go
 # files, e.g. libwebp swig bindings, that are not part of this module).
 PKGS := $(shell go list ./... 2>/dev/null | grep -v '/third_party/')
@@ -44,7 +49,7 @@ deps:
 	@scripts/vendor-patches.sh apply
 	@test -f $(SD_BUILD)/CMakeCache.txt || cmake -S $(SD_DIR) -B $(SD_BUILD) -DCMAKE_BUILD_TYPE=Release \
 		-DSD_METAL=ON -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_EXAMPLES=OFF
-	@cmake --build $(SD_BUILD) --config Release -j
+	@cmake --build $(SD_BUILD) --config Release -j $(SD_JOBS)
 
 ## verify-vendor: the vendored trees are exactly the pinned upstream plus the
 ## recorded patches (scripts/vendor-patches.sh says what is compared). Runs on
