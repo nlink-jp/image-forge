@@ -176,7 +176,7 @@ ControlNet は学習時のベース**アーキテクチャ**を記録するた�
 事前に弾けます（ADR-0006）。`gen`・`serve`・MCP サーバーは、インストール済みの
 モデルと別のアーキテクチャ向けのインストール済み LoRA / ControlNet を、何かを読み込む前に
 拒否します。比べるのは事実であるアーキテクチャだけ —— カタログ自身のものか、`--arch` で
-指定したもの（検証あり: `sd15|sdxl|sd35|flux|zimage|anima|qwenimage21`。Pony・Illustrious・NoobAI は
+指定したもの（検証あり: `sd15|sdxl|sd35|flux|flux2|zimage|anima|qwenimage21`。Pony・Illustrious・NoobAI は
 `sdxl`）です。`--arch` を付けずに登録したものは登録名（`--name`、無ければファイル名）からの
 推測を記録しており、比べません。
 誤りと分かっている記録を覆すときは、`--arch` を付けて登録し直すか、LoRA / ControlNet の
@@ -228,7 +228,7 @@ canny/depth 等の ControlNet を `models import <path> --kind controlnet` で
   指定しないと LoRA が黙ってベースモデルとして入る（ADR-0007）。カタログ名に対する上書きは
   無視され（その旨を通知）、カタログが常に正となる。
 - **import**: 手元のモデルファイルを登録。アーキは名前から自動判定（`--arch
-  sdxl|sd15|sd35|flux|zimage|anima|qwenimage21` で上書き）。`--kind` / `--trigger` でローカルの
+  sdxl|sd15|sd35|flux|flux2|zimage|anima|qwenimage21` で上書き）。`--kind` / `--trigger` でローカルの
   LoRA/ControlNet/upscaler に印を付けられる（`pull` と同じ）。
 - **quantize**: 登録済みモデルを `--to` ∈
   `q8_0 q5_0 q5_1 q4_0 q4_1 q2_k q3_k q4_k q5_k q6_k f16 f32` の GGUF に変換し、VAE を
@@ -351,8 +351,12 @@ image-forge gen -m qwen-image-2.1 -o cat.png \
   -p "a lovely cat holding a sign that says 'image-forge', photo, soft daylight"
 ```
 
-- **text-to-image のみ。** Qwen-Image-2.1 Turbo と、参照画像を使う画像編集には
-  まだ対応していない。
+- **text-to-image のみ。** 参照画像を使う画像編集にはまだ対応していない。
+- **速いのは `qwen-image-2.1-turbo`**: モデル専用の固定の sigma 列で 8 ステップ、
+  CFG 1。M2 Max で 1024x1024 が 20 分ではなく約 2 分で済む。エンコーダと VAE は
+  `qwen-image-2.1` と共通なので、そちらを入れてあれば DiT（7.3 GB）だけを取得する。
+  `--steps` を指定すると固定の sigma 列が既定のスケジューラに置き換わるが、
+  その組み合わせを Qwen は評価していない。研究目的限定の条項とサイズの上限は同じ。
 - **研究・評価目的に限る。** 重みは Qwen Research License で、商用利用は不可。
   生成した画像を例外とする条項もない。条項と帰属表示は `models list` に出る。
 - **遅い。** プロファイルの既定値（1024x1024・40 ステップ・CFG 6・euler）で
@@ -398,11 +402,26 @@ image-forge gen -m anima-gem -W 1152 -H 896 --scheduler sgm_uniform -o ride.png 
   非商用・非本番の利用に限られ、生成した画像は商用に使ってよい。カードは
   基盤モデル Cosmos の NVIDIA Open Model License にも服すると書いている。
   条項と帰属表示は `models list` に出る。
-- **v1.1 に固定してある。** リポジトリには v1 も残っており、作者は v2 を
-  作っている。カタログは v1.1 のファイルを名前で取るので、入れたモデルが
-  知らないうちに変わることはない。
+- **版を名前で固定してある。** `anima-gem` は v1.1 で、第三者の重みを含まない
+  作者の版。`anima-gem-v2` は作者が勧める v2 で、第三者による Anima の調整版
+  （SilvermoonMix。同じ CircleStone のライセンス）の上に学習してある。どちらも
+  ファイルを名前で取るので、入れたモデルが知らないうちに変わることはない。
 - **負荷。** M2 Max で 1152x896・28 ステップの 1 枚に約 5 分半（同じ設定の 2B の
   `anima-yume` の約 1.35 倍）、メモリの最大使用量は約 8 GB。
+
+### FLUX.2 [klein] 4B
+
+```sh
+image-forge models pull flux2-klein-4b     # 約 13 GB: DiT（Q8_0）＋ Qwen3-4B ＋ FLUX.2 の VAE
+image-forge gen -m flux2-klein-4b -o apple.png -p "a red apple on a wooden table, photo"
+```
+
+- **Apache-2.0** で、商用利用も可（9B の klein は非商用なので、カタログに入れていない）。
+- **`flux2-klein-4b` はステップ蒸留版**: CFG 1・4 ステップで、ネガティブプロンプトは
+  効かない。M2 Max で 768x768 が約 25 秒。**`flux2-klein-base-4b`** は蒸留していない版で、
+  CFG 4・28 ステップ、ネガティブプロンプトが効く。エンコーダと VAE は共通。
+- **独自のアーキテクチャ（`flux2`）。** FLUX.1 の LoRA・VAE・エンコーダは使えない。
+  Qwen3-4B のエンコーダは `z-image-turbo` と同じファイルで、入っていれば使い回す。
 
 ## 設定
 

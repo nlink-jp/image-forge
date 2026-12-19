@@ -188,7 +188,7 @@ trained against, so incompatible combinations can be caught up front (ADR-0006):
 `gen`, `serve` and the MCP server refuse an installed LoRA or ControlNet made for
 another architecture than the installed model, before anything loads. Only
 architectures that are facts are compared — the catalog's own, or one given with
-`--arch` (validated: `sd15|sdxl|sd35|flux|zimage|anima|qwenimage21`; Pony, Illustrious and
+`--arch` (validated: `sd15|sdxl|sd35|flux|flux2|zimage|anima|qwenimage21`; Pony, Illustrious and
 NoobAI are `sdxl`). An install that named no `--arch` records a guess from the
 registered name (`--name`, else the file name), which is not compared. To overrule a record you know is wrong,
 re-register with `--arch`, or pass the LoRA / ControlNet file by path.
@@ -246,7 +246,7 @@ non-catalog ref.
   silently installed as a base model (ADR-0007). Overrides are ignored (with a
   note) for catalog names, which stay authoritative.
 - **import** registers a model file you already have; the architecture is
-  auto-detected from the name (override with `--arch sdxl|sd15|sd35|flux|zimage|anima|qwenimage21`),
+  auto-detected from the name (override with `--arch sdxl|sd15|sd35|flux|flux2|zimage|anima|qwenimage21`),
   and `--kind` / `--trigger` tag a local LoRA/ControlNet/upscaler just as on `pull`.
 - **quantize** converts a registered model to a GGUF at `--to` ∈
   `q8_0 q5_0 q5_1 q4_0 q4_1 q2_k q3_k q4_k q5_k q6_k f16 f32`, baking in its VAE, and
@@ -385,8 +385,14 @@ image-forge gen -m qwen-image-2.1 -o cat.png \
   -p "a lovely cat holding a sign that says 'image-forge', photo, soft daylight"
 ```
 
-- **Text-to-image only.** Qwen-Image-2.1 Turbo and image editing with reference
-  images are not supported yet.
+- **Text-to-image only.** Image editing with reference images is not
+  supported yet.
+- **`qwen-image-2.1-turbo` is the fast one**: 8 steps on the model's own
+  fixed sigma schedule, CFG 1 — about 2 minutes at 1024x1024 on an M2 Max
+  instead of 20. It shares the encoder and VAE with `qwen-image-2.1`, so only
+  its 7.3 GB DiT is downloaded when that one is installed. `--steps` swaps the
+  fixed schedule for the default scheduler, which Qwen has not evaluated. The
+  same research-only terms and size limit apply.
 - **Research and evaluation only.** The weights are under the Qwen Research
   License: no commercial use, and the licence makes no exception for generated
   images. `models list` shows the terms and the attribution notice.
@@ -435,12 +441,31 @@ image-forge gen -m anima-gem -W 1152 -H 896 --scheduler sgm_uniform -o ride.png 
   the weights are for non-commercial, non-production use; generated images may
   be used commercially. The card adds the NVIDIA Open Model License of the
   Cosmos base model. `models list` shows the terms and the attribution notice.
-- **Pinned to v1.1.** The repository also keeps v1, and its author is working
-  on a v2; the catalog downloads the v1.1 file by name, so an installed model
+- **Pinned by name.** `anima-gem` is v1.1, the author's checkpoint with no
+  third-party weights in it; `anima-gem-v2` is the author's recommended v2,
+  tuned on top of a third-party Anima fine-tune (SilvermoonMix, under the same
+  CircleStone licence). Each downloads its file by name, so an installed model
   does not change under you.
 - **Cost.** On an M2 Max a 1152x896, 28-step render takes about 5.5 minutes
   (about 1.35x the 2B `anima-yume` at the same settings) with a peak footprint
   of about 8 GB.
+
+### FLUX.2 [klein] 4B
+
+```sh
+image-forge models pull flux2-klein-4b     # ~13 GB: DiT (Q8_0) + Qwen3-4B + the FLUX.2 VAE
+image-forge gen -m flux2-klein-4b -o apple.png -p "a red apple on a wooden table, photo"
+```
+
+- **Apache-2.0**, commercial use allowed (the 9B klein models are not, and are
+  not in the catalog).
+- **`flux2-klein-4b` is step-distilled**: CFG 1, 4 steps, no negative prompt —
+  about 25 seconds at 768x768 on an M2 Max. **`flux2-klein-base-4b`** is the
+  undistilled model: CFG 4, 28 steps, negative prompts work. They share the
+  encoder and VAE.
+- **Its own architecture (`flux2`).** FLUX.1 LoRAs, its VAE and its encoders do
+  not apply. The Qwen3-4B encoder is the same file as `z-image-turbo`'s and is
+  reused when installed.
 
 ## Configuration
 

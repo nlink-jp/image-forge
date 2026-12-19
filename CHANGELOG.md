@@ -14,6 +14,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
   and the MCP `generate` tool use them unless told otherwise. `--scheduler`
   still wins; `--steps` replaces a fixed sigma list with the scheduler at that
   step count. The sigmas used are recorded in the PNG's image-forge metadata.
+- **New catalog models** (older versions stay under their names):
+  - `flux2-klein-4b` and `flux2-klein-base-4b` — FLUX.2 [klein] 4B, Apache-2.0,
+    under the new `flux2` architecture (`--arch flux2` for your own files).
+  - `qwen-image-2.1-turbo` — 8 steps on its own sigma schedule; about 2 minutes
+    at 1024x1024 on an M2 Max where `qwen-image-2.1` takes 20.
+  - `illustrious-xl-v2` (OnomaAI, OpenRAIL-M per its card) and
+    `juggernaut-xl-ragnarok` (KandooAI; explicit, credit required per its
+    Civitai listing).
+  - Anima: `anima-turbo-v1.2`, `anima-yume-v1.5`, `nova-anime-am-v8`,
+    `anima-gem-v2`, and `akium-lumen-anima`, the Anima release of akium-lumen.
+  - LoRAs: `s1-dramatic-lighting-anima-v2`, `ai-illust-ojisan-anima-v1.1`.
 
 ### Changed
 

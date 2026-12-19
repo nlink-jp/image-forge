@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"github.com/nlink-jp/image-forge/internal/engine"
 	"slices"
 	"strings"
 	"testing"
@@ -524,5 +525,30 @@ func TestEntryProfileOverrides(t *testing.T) {
 	// A base model of a distilled family runs real CFG and takes a negative.
 	if p := (Entry{Name: "y", Arch: profile.ArchAnima, CFG: 4.5}).Profile(); !p.NegativeOK {
 		t.Error("CFG 4.5 on a turbo arch: NegativeOK should follow the CFG")
+	}
+}
+
+// Every sampler, scheduler and sigma schedule an entry sets must be one sd.cpp
+// accepts, or `gen -m <entry>` fails before it renders.
+func TestEntrySamplingSettingsAreValid(t *testing.T) {
+	for _, e := range Default() {
+		if e.Sampler != "" && !engine.ValidSampler(e.Sampler) {
+			t.Errorf("%s: sampler %q is not one sd.cpp accepts", e.Name, e.Sampler)
+		}
+		if e.Scheduler != "" && !engine.ValidScheduler(e.Scheduler) {
+			t.Errorf("%s: scheduler %q is not one sd.cpp accepts", e.Name, e.Scheduler)
+		}
+		if n := len(e.Sigmas); n > 0 {
+			// sd.cpp: at least two strictly decreasing non-negative values ending in 0.
+			if n < 2 || e.Sigmas[n-1] != 0 {
+				t.Errorf("%s: sigmas must end in 0: %v", e.Name, e.Sigmas)
+			}
+			for i := 1; i < n; i++ {
+				if !(e.Sigmas[i] < e.Sigmas[i-1]) || e.Sigmas[i] < 0 {
+					t.Errorf("%s: sigmas must strictly decrease: %v", e.Name, e.Sigmas)
+					break
+				}
+			}
+		}
 	}
 }

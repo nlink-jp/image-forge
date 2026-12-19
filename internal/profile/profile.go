@@ -13,10 +13,14 @@ import (
 type Arch string
 
 const (
-	ArchSD15   Arch = "sd15"
-	ArchSDXL   Arch = "sdxl"
-	ArchSD35   Arch = "sd35"
-	ArchFlux   Arch = "flux"
+	ArchSD15 Arch = "sd15"
+	ArchSDXL Arch = "sdxl"
+	ArchSD35 Arch = "sd35"
+	ArchFlux Arch = "flux"
+	// ArchFlux2 is FLUX.2 (sd.cpp: VERSION_FLUX2_KLEIN for the 4B klein): a
+	// different DiT from FLUX.1, a Qwen3 LLM text encoder and its own VAE, so
+	// FLUX.1 LoRAs and components do not carry over.
+	ArchFlux2  Arch = "flux2"
 	ArchZImage Arch = "zimage"
 	// ArchAnima is CircleStone Labs / Comfy Org's 2B anime model — its own
 	// architecture (sd.cpp: VERSION_ANIMA, Qwen conditioner), not an SDXL derivative.
@@ -101,6 +105,8 @@ func Detect(name string) Arch {
 		return ArchSD15
 	case strings.Contains(n, "sd3"), strings.Contains(n, "sd-3"), strings.Contains(n, "3.5"):
 		return ArchSD35
+	case strings.Contains(n, "flux-2"), strings.Contains(n, "flux.2"), strings.Contains(n, "flux_2"), strings.Contains(n, "flux2"):
+		return ArchFlux2
 	case strings.Contains(n, "flux"):
 		return ArchFlux
 	case strings.Contains(n, "z-image"), strings.Contains(n, "zimage"):
@@ -131,6 +137,10 @@ func ArchDefaults(a Arch) Profile {
 		return Profile{Arch: a, Prediction: PredEps, Sampler: "euler", Steps: 28, CFG: 4.5, Width: 1024, Height: 1024, NegativeOK: true}
 	case ArchFlux:
 		// Distilled: guidance ~1, no negative prompt, few steps (schnell).
+		return Profile{Arch: a, Prediction: PredEps, Sampler: "euler", Steps: 4, CFG: 1, Width: 1024, Height: 1024, NegativeOK: false}
+	case ArchFlux2:
+		// klein 4B is step-distilled: CFG 1, 4 steps (its card's example). The
+		// klein base model overrides CFG and steps in its catalog entry.
 		return Profile{Arch: a, Prediction: PredEps, Sampler: "euler", Steps: 4, CFG: 1, Width: 1024, Height: 1024, NegativeOK: false}
 	case ArchZImage:
 		// Turbo: distilled, low guidance.

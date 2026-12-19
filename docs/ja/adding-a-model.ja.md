@@ -59,10 +59,12 @@ config）が要る。トークンはログから秘匿される — **絶対に�
 
 | 項目 | 選び方 |
 | --- | --- |
-| `Arch` | `ArchSDXL` / `ArchSD15` / `ArchSD35` / `ArchFlux` / `ArchZImage` / `ArchAnima` / `ArchQwenImage21`。Pony・Illustrious は `ArchSDXL`。 |
+| `Arch` | `ArchSDXL` / `ArchSD15` / `ArchSD35` / `ArchFlux` / `ArchFlux2` / `ArchZImage` / `ArchAnima` / `ArchQwenImage21`。Pony・Illustrious は `ArchSDXL`。FLUX.2 は `ArchFlux` ではない。 |
 | `Prediction` | ほぼ `PredEps`。v-prediction モデル（NoobAI v-pred 等）は `PredVPred`。 |
 | `Rating` | `RatingSafe` / `RatingQuestionable` / `RatingExplicit`。NSFW可のアニメ/Pony → `Questionable`、NSFW寄り → `Explicit`。`Questionable`/`Explicit` は `--allow-nsfw` 必須。フラグがゲート、ratingは正直な信号。判断は利用者に委ねる。 |
 | `License` | 上流ライセンス。コミュニティマージで不明瞭なら `(verify)` / "see Civitai listing" を付す。 |
+| `Steps` / `CFG` / `Sampler` / `Scheduler` | モデルのカードが arch の既定と違う値を勧めるときだけ（蒸留系統の base モデル、DPM++ 2M SDE Karras を指定するカードなど）。名前は sd.cpp のもの（`engine.Samplers()` / `Schedulers()`）で、それ以外はテストが弾く。 |
+| `Sigmas` | 固定の sigma 列を持つモデル（Qwen-Image-2.1 Turbo）で、その値を 0 で終わる形で書く。ステップ数はこれで決まり、`--steps` を指定すると外れる。 |
 | `MinRAMGB` / `RecRAMGB` | SDXL: `16` / `32`。SD1.5: `8` / `16`。FLUX/SD3.5-large: `16`（Q4）/ `32`。 |
 
 ### encode すべきモデル別の落とし穴
@@ -122,8 +124,8 @@ config）が要る。トークンはログから秘匿される — **絶対に�
   そのうえで**実際に1枚生成**し（`gen --lora <name>:1.0`）、同一 seed で LoRA 無しと
   比較する。ロードできても効果が無いもの、sd.cpp がクラッシュするものはカタログに
   載せない。（`lora_te*` を持たない UNet 専用 LoRA は sd.cpp の事前マージ経路で
-  SIGSEGV していた。image-forge は `lora_apply_mode = at_runtime` に固定して回避。
-  ADR-0006 参照。）
+  SIGSEGV していた。そこで image-forge は LoRA を実行時に適用する（master-1258 からは
+  `lora_apply_mode = forward`）。ADR-0006・ADR-0014 参照。）
 
 - **`LicenseFlags`** は特記すべき利用制約を機械可読な識別子で記録する
   （`catalog.LicenseNonCommercial` / `LicenseNoDerivatives` / `LicenseAttribution` /

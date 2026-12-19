@@ -132,3 +132,18 @@ func TestArchDefaultsPassCheckSize(t *testing.T) {
 		}
 	}
 }
+
+func TestFlux2IsItsOwnArch(t *testing.T) {
+	for _, name := range []string{"flux-2-klein-4b-Q8_0.gguf", "FLUX.2-klein-base-4B", "flux2-vae"} {
+		if got := Detect(name); got != ArchFlux2 {
+			t.Errorf("Detect(%q) = %q, want flux2", name, got)
+		}
+	}
+	if got := Detect("flux1-schnell-q4_k.gguf"); got != ArchFlux {
+		t.Errorf("FLUX.1 detected as %q", got)
+	}
+	p := ArchDefaults(ArchFlux2)
+	if p.CFG != 1 || p.Steps != 4 || p.NegativeOK {
+		t.Errorf("klein defaults: %+v", p)
+	}
+}

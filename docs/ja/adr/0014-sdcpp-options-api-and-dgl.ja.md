@@ -128,6 +128,12 @@ M2 Max 上）:
 - GUI（image-forge-gui）は CLI を同梱している。この変更が GUI に入るのは、GUI 自身のリリース
   のときである。
 
+- **この固定点では、Z-Image base が Metal で描画できない。** sd.cpp の API を直接使っても、
+  Metal では DiT が白い画像を返す。CFG 1 と 4、512 と 1024、leejet の Q8_0 GGUF と
+  Comfy-Org の int8 convrot のどちらでも同じで、CPU バックエンドでは描画できる。
+  Z-Image Turbo は Metal でも bf16・Q8_0 とも描画できる。上流の Metal の不具合で、結合の側では
+  回避できない。そのため、描画できる固定点に移るまで Z-Image base はカタログに載せない。
+
 ## Alternatives considered
 
 - **SLG を廃止する。** 小さく済むが、利用者が 4 か所（CLI、serve、MCP、GUI）で使えるオプションを、

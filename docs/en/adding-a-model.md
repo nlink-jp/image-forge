@@ -64,10 +64,12 @@ Start from the architecture defaults and override only the gotchas.
 
 | Field | How to pick it |
 | --- | --- |
-| `Arch` | `ArchSDXL` / `ArchSD15` / `ArchSD35` / `ArchFlux` / `ArchZImage` / `ArchAnima` / `ArchQwenImage21`. Pony & Illustrious are `ArchSDXL`. |
+| `Arch` | `ArchSDXL` / `ArchSD15` / `ArchSD35` / `ArchFlux` / `ArchFlux2` / `ArchZImage` / `ArchAnima` / `ArchQwenImage21`. Pony & Illustrious are `ArchSDXL`; FLUX.2 is not `ArchFlux`. |
 | `Prediction` | `PredEps` for almost everything; `PredVPred` for v-prediction models (e.g. NoobAI v-pred). |
 | `Rating` | `RatingSafe` / `RatingQuestionable` / `RatingExplicit`. NSFW-capable anime/Pony → `Questionable`; NSFW-leaning → `Explicit`. `Questionable`/`Explicit` require `--allow-nsfw`. The flag is the gate; the rating is your honest signal. Judgment is left to the user. |
 | `License` | The upstream license; append `(verify)` / "see Civitai listing" when a community merge's terms are unclear. |
+| `Steps` / `CFG` / `Sampler` / `Scheduler` | Only when the model's card recommends other values than the arch defaults (a base model of a distilled family, a card that names DPM++ 2M SDE Karras). Names are sd.cpp's (`engine.Samplers()` / `Schedulers()`); a test rejects any other. |
+| `Sigmas` | A model that ships its own fixed sigma schedule (Qwen-Image-2.1 Turbo): the values, ending in 0. It sets the step count; `--steps` drops it. |
 | `MinRAMGB` / `RecRAMGB` | SDXL: `16` / `32`. SD1.5: `8` / `16`. FLUX/SD3.5-large: `16` (Q4) / `32`. |
 
 ### Per-model gotchas to encode
@@ -130,8 +132,9 @@ Start from the architecture defaults and override only the gotchas.
   Then **render once with it** (`gen --lora <name>:1.0`) and compare against the
   same seed without it. A LoRA that loads but does nothing, or one that crashes
   sd.cpp, must not ship in the catalog. (UNet-only LoRAs — no `lora_te*` — used to
-  segfault sd.cpp's up-front merge path; image-forge pins `lora_apply_mode =
-  at_runtime` to avoid it. See ADR-0006.)
+  segfault sd.cpp's up-front merge path, so image-forge applies LoRAs at run
+  time — `lora_apply_mode = forward` since master-1258. See ADR-0006 and
+  ADR-0014.)
 
 - **`LicenseFlags`** record notable usage restrictions as machine-readable
   identifiers (`catalog.LicenseNonCommercial` / `LicenseNoDerivatives` /

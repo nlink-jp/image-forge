@@ -293,6 +293,21 @@ func Default() []Entry {
 			ClipSkip: 2, Notes: "Illustrious XL v1.1 (Civitai): refined v1 anime base. Needs CIVITAI_TOKEN.",
 		},
 		{
+			// OnomaAI published v2.0 on Hugging Face only. Its card declares
+			// creativeml-openrail-m — unlike v1.x, whose Civitai listing adds
+			// no-derivatives and credit-required terms. There is no v2.0 listing
+			// on Civitai, so the card is the only statement of terms.
+			Name: "illustrious-xl-v2", Arch: profile.ArchSDXL, Prediction: profile.PredEps,
+			Rating: profile.RatingQuestionable, License: "CreativeML OpenRAIL-M (per the Hugging Face card; v2.0 has no Civitai listing with the stricter terms of v1.x)",
+			LicenseSource: "OnomaAIResearch/Illustrious-XL-v2.0 card",
+			MinRAMGB:      16, RecRAMGB: 32,
+			Source: Source{
+				HF:  "OnomaAIResearch/Illustrious-XL-v2.0/Illustrious-XL-v2.0.safetensors",
+				VAE: "madebyollin/sdxl-vae-fp16-fix/sdxl.vae.safetensors",
+			},
+			ClipSkip: 2, Notes: "Illustrious XL v2.0-STABLE (OnomaAI, Hugging Face): the anime SDXL base after v1.1. Kept beside v1 / v1.1, which existing LoRAs were trained on.",
+		},
+		{
 			Name: "akium-unmotivated", Arch: profile.ArchSDXL, Prediction: profile.PredEps,
 			Rating: profile.RatingQuestionable, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed",
 			LicenseSource: "civitai:3046291 listing",
@@ -328,6 +343,27 @@ func Default() []Entry {
 				VAE:     "madebyollin/sdxl-vae-fp16-fix/sdxl.vae.safetensors",
 			},
 			ClipSkip: 2, Notes: "Illustrious-based anime SDXL base (Akium Lumen ILL, Civitai). Needs CIVITAI_TOKEN.",
+		},
+		{
+			// The Anima release of Akium Lumen: another architecture than the
+			// Illustrious akium-lumen above, and like every Civitai Anima DiT it
+			// pairs with the shared Qwen3 encoder and Qwen-Image VAE. A
+			// derivative of CircleStone's Anima, so CircleStone's non-commercial
+			// licence governs the weights whatever the listing allows.
+			Name: "akium-lumen-anima", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingExplicit, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed; the description adds: do not resell the model or sell direct merges of it. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			LicenseSource: "civitai:3477318 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			LicenseFlags:  []string{LicenseNonCommercial},
+			MinRAMGB:      8, RecRAMGB: 16,
+			// The listing's settings for the Anima version: ER-SDE, Beta, 33
+			// steps, CFG 4.5.
+			Steps: 33, CFG: 4.5, Sampler: "er_sde", Scheduler: "beta",
+			Source: Source{
+				DiffusionModel: "civitai:3477318", // https://civitai.com/models/2385399 (Akium Lumen v1 Anima)
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "Akium Lumen for Anima (Civitai): the Anima release of akium-lumen. Multi-component: Civitai DiT + the shared Qwen3-0.6B encoder + Qwen-Image VAE. NOT distilled — the profile sets ER-SDE / Beta / 33 steps / CFG 4.5. Needs CIVITAI_TOKEN.",
 		},
 		{
 			Name: "t-ponynai3-v7", Arch: profile.ArchSDXL, Prediction: profile.PredEps,
@@ -416,6 +452,26 @@ func Default() []Entry {
 			Notes:    "Photorealistic SDXL (Juggernaut XL v9), versatile realism. NSFW-capable.",
 		},
 		{
+			// The last SDXL Juggernaut, by its creator KandooAI. The Hugging Face
+			// upload is byte-identical to the Civitai release (both SHA-256
+			// dd08fa32…5eb66a). The card states CreativeML OpenRAIL-M; the Civitai
+			// listing of the same file also asks for credit and allows selling
+			// images but not the model — the stricter reading is reported.
+			Name: "juggernaut-xl-ragnarok", Arch: profile.ArchSDXL, Prediction: profile.PredEps,
+			Rating: profile.RatingExplicit, License: "CreativeML OpenRAIL-M (per the Hugging Face card: commercial use of the model and outputs allowed, use restrictions must be passed on). The Civitai listing of the same file adds that credit is required",
+			LicenseSource: "Kandoo/Juggernaut-XL-Ragnarok card + civitai:1759168 listing",
+			LicenseFlags:  []string{LicenseAttribution},
+			Attribution:   "Juggernaut XL Ragnarok by KandooAI (with RunDiffusion)",
+			MinRAMGB:      16, RecRAMGB: 32,
+			Source: Source{
+				HF:  "Kandoo/Juggernaut-XL-Ragnarok/juggernautXL_ragnarok.safetensors",
+				VAE: "madebyollin/sdxl-vae-fp16-fix/sdxl.vae.safetensors",
+			},
+			// The card: DPM++ 2M SDE Karras, 30 steps, CFG 5 (portraits) to 6.
+			ClipSkip: 1, Steps: 30, CFG: 6, Sampler: "dpm++2m_sde", Scheduler: "karras",
+			Notes: "Juggernaut XL Ragnarok (KandooAI): photoreal people, portraits and cinematic scenes, the successor of juggernaut-xl-v9. The profile follows the card: DPM++ 2M SDE / Karras / 30 steps / CFG 6 (5 for portraits). Creates nudity — explicit.",
+		},
+		{
 			Name: "flux1-schnell", Arch: profile.ArchFlux, Prediction: profile.PredEps,
 			Rating: profile.RatingSafe, License: "Apache-2.0",
 			LicenseSource: "black-forest-labs/FLUX.1-schnell",
@@ -444,6 +500,39 @@ func Default() []Entry {
 				VAE:            "camenduru/FLUX.1-dev/ae.safetensors", // ungated mirror (bfl repo is gated)
 			},
 			Notes: "FLUX.1 [dev] — higher-quality Flux than schnell (needs guidance, more steps, slower). Multi-component (GGUF diffusion + CLIP-L + T5 + VAE), ~12 GB; encoders shared with flux1-schnell. Non-commercial weights.",
+		},
+		{
+			// FLUX.2 [klein] 4B: Apache-2.0, unlike the 9B klein models (FLUX
+			// Non-Commercial). The GGUF is a conversion by sd.cpp's author; the
+			// text encoder (Qwen3-4B, the same file as z-image's) and the FLUX.2
+			// VAE are Comfy-Org's repackages from BFL's klein repo, whose own
+			// copies are diffusers folders sd.cpp does not load. The VAE is not
+			// FLUX.1's: the two do not decode each other's latents.
+			Name: "flux2-klein-4b", Arch: profile.ArchFlux2, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "Apache-2.0",
+			LicenseSource: "black-forest-labs/FLUX.2-klein-4B",
+			MinRAMGB:      16, RecRAMGB: 32,
+			Source: Source{
+				DiffusionModel: "leejet/FLUX.2-klein-4B-GGUF/flux-2-klein-4b-Q8_0.gguf",
+				LLM:            "Comfy-Org/Flux-2-Klein-4B/split_files/text_encoders/qwen_3_4b.safetensors",
+				VAE:            "Comfy-Org/Flux-2-Klein-4B/split_files/vae/flux2-vae.safetensors",
+			},
+			Notes: "FLUX.2 [klein] 4B (Black Forest Labs): fast, step-distilled text-to-image — CFG 1, 4 steps, no negative prompt. Multi-component (Q8_0 GGUF DiT + Qwen3-4B LLM + FLUX.2 VAE), ~13 GB. FLUX.1 LoRAs do not apply.",
+		},
+		{
+			// The undistilled klein base: same encoder and VAE, real CFG.
+			Name: "flux2-klein-base-4b", Arch: profile.ArchFlux2, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "Apache-2.0",
+			LicenseSource: "black-forest-labs/FLUX.2-klein-base-4B",
+			MinRAMGB:      16, RecRAMGB: 32,
+			// The card's example runs CFG 4 / 50 steps; 28 keeps it practical.
+			Steps: 28, CFG: 4,
+			Source: Source{
+				DiffusionModel: "leejet/FLUX.2-klein-base-4B-GGUF/flux-2-klein-base-4b-Q8_0.gguf",
+				LLM:            "Comfy-Org/Flux-2-Klein-4B/split_files/text_encoders/qwen_3_4b.safetensors",
+				VAE:            "Comfy-Org/Flux-2-Klein-4B/split_files/vae/flux2-vae.safetensors",
+			},
+			Notes: "FLUX.2 [klein] base 4B (Black Forest Labs): the undistilled klein, for quality and fine-tuning — CFG 4 / 28 steps, negative prompts work. Shares the encoder and VAE with flux2-klein-4b.",
 		},
 		{
 			Name: "sd35-medium", Arch: profile.ArchSD35, Prediction: profile.PredEps,
@@ -512,6 +601,28 @@ func Default() []Entry {
 				VAE:            "Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors",
 			},
 			Notes: "Qwen-Image-2.1 (7B DiT), text-to-image. Multi-component (GGUF Q4_K DiT + Qwen3-VL-8B Q4_K_M LLM + its own VAE), ~10 GB. Not distilled: CFG 6 / 40 steps / euler, negative prompts work. Sizes are rounded up to a multiple of 32; at most 2,097,152 pixels (1440x1440) — larger sizes render broken and are refused. About 20 minutes per image on an M2 Max at the defaults. Research-only weights. Image editing with reference images is not wired yet.",
+		},
+		{
+			// The accelerated Qwen-Image-2.1, released by Qwen beside the base.
+			// Qwen's own weights are a diffusers folder; this is Comfy-Org's
+			// int8 convrot single file of them, which sd.cpp loads natively.
+			// It needs its fixed 8-step sigma schedule (sd.cpp's
+			// `--sigmas qwen-image-2.1-turbo`, the card's sample_sigmas plus the
+			// final 0): other schedules have not been evaluated by Qwen.
+			Name: "qwen-image-2.1-turbo", Arch: profile.ArchQwenImage21, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "Qwen Research License Agreement: use, copies, modifications and derivative works are for non-commercial purposes only, which the licence defines as research or evaluation (commercial use needs a separate licence from Tongyi Lab); the licence does not carve out generated outputs; the attribution notice and a copy of the licence must travel with any redistributed copy or derivative",
+			LicenseSource: "Qwen/Qwen-Image-2.1-Turbo LICENSE; the text encoder is Apache-2.0 (Qwen/Qwen3-VL-8B-Instruct)",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "Qwen is licensed under the Qwen RESEARCH LICENSE AGREEMENT, Copyright (c) 2026 Hangzhou Tongyi Laboratory Technology Co., Ltd. All Rights Reserved.",
+			MinRAMGB:      16, RecRAMGB: 32,
+			CFG:    1,
+			Sigmas: []float64{1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0},
+			Source: Source{
+				DiffusionModel: "Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors",
+				LLM:            "Qwen/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+				VAE:            "Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors",
+			},
+			Notes: "Qwen-Image-2.1 Turbo (Qwen): 8 steps on its own fixed sigma schedule, CFG 1, euler — about a fifth of qwen-image-2.1's time. Multi-component (int8 convrot DiT 7.3 GB + the Qwen3-VL-8B LLM and VAE shared with qwen-image-2.1). --steps replaces the schedule with the default scheduler, which Qwen has not evaluated. Same 1440x1440 limit as qwen-image-2.1. Research-only weights.",
 		},
 		{
 			Name: "noobai-xl-vpred", Arch: profile.ArchSDXL, Prediction: profile.PredVPred,
@@ -609,6 +720,71 @@ func Default() []Entry {
 				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
 			},
 			Notes: "Anima-Gem-2.9B v1.1 (zamay, Hugging Face): pure-2D anime / illustration, post-trained on Anima-2.9B, the 40-block layer expansion of CircleStone's Anima. Multi-component: 5.8 GB DiT + the shared Qwen3-0.6B encoder + Qwen-Image VAE. NOT distilled — the profile sets CFG 4.5 / 28 steps. The card recommends a negative prompt (e.g. \"worst quality, low quality, watermark, signature, text, 3d, 2.5d, bad anatomy, bad hands\") and --scheduler sgm_uniform, and warns that short prompts drift to light, plain backgrounds — describe the background and lighting.",
+		},
+		{
+			// Same folder, same licence and size as anima-turbo (v1.0), which
+			// stays for its LoRAs and reproducibility.
+			Name: "anima-turbo-v1.2", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "CircleStone Labs Non-Commercial License v1.2: the weights are for non-commercial, non-production use (revenue-generating use needs a licence from CircleStone); generated outputs may be used commercially (§2.e); the attribution notice must travel with any copy or derivative",
+			LicenseSource: "circlestone-labs/Anima LICENSE.md",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC.",
+			MinRAMGB:      8, RecRAMGB: 16,
+			Source: Source{
+				DiffusionModel: "circlestone-labs/Anima/split_files/diffusion_models/anima-turbo-v1.2.safetensors",
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "Anima turbo v1.2 (CircleStone Labs, 2026-12): the current turbo release; same settings as anima-turbo (CFG 1, 10 steps, euler, no negative prompt).",
+		},
+		{
+			Name: "anima-yume-v1.5", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingQuestionable, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			LicenseSource: "civitai:3300637 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			LicenseFlags:  []string{LicenseNonCommercial},
+			MinRAMGB:      8, RecRAMGB: 16,
+			Steps: 24, CFG: 5,
+			Source: Source{
+				DiffusionModel: "civitai:3300637", // https://civitai.com/models/2385278 (AnimaYume v1.5 base)
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "AnimaYume v1.5 (Civitai): the update of anima-yume. The author warns it may break LoRAs trained on Anima v1.0 — anima-yume (v1.0) stays for those. Not distilled: CFG 5 / 24 steps. Needs CIVITAI_TOKEN.",
+		},
+		{
+			Name: "nova-anime-am-v8", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use and derivatives allowed, credit optional — but the description's rules forbid commercial use of generated images that are not edited (or only turned black and white); the stricter reading is reported. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			LicenseSource: "civitai:3496582 listing + description; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseReview},
+			MinRAMGB:      8, RecRAMGB: 16,
+			// The listing: Euler a, 20-30 steps, CFG 4-6.
+			Steps: 24, CFG: 5, Sampler: "euler_a",
+			Source: Source{
+				DiffusionModel: "civitai:3496582", // https://civitai.com/models/2604424 (Nova Anime AM v8.0:2B)
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "Nova Anime AM v8.0:2B (Crody, Civitai): the update of nova-anime-am, still the 2B Anima (the author moved the 2.9B line to another model). Not distilled: Euler a / CFG 5 / 24 steps. Explicit-capable. Needs CIVITAI_TOKEN.",
+		},
+		{
+			// v2 is post-trained on silvermoong/SilvermoonMix-Anima-Evolved V2.3,
+			// a fine-tune of CircleStone's Anima by a third party, under the same
+			// CircleStone licence (its card declares it). v1.1 (anima-gem) stays
+			// as the author's 100%-first-party checkpoint.
+			Name: "anima-gem-v2", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "CircleStone Labs Non-Commercial License v1.2 (a Derivative of CircleStone's Anima, through SilvermoonMix-Anima-Evolved V2.3, which carries the same licence): the weights are for non-commercial, non-production use; generated outputs may be used commercially (§2.e); the attribution notice must travel with any copy or derivative. Also subject to the NVIDIA Open Model License as a derivative of Cosmos-Predict2",
+			LicenseSource: "zamay/Anima-Gem-2.9B card + LICENSE.md; silvermoong/SilvermoonMix-Anima-Evolved card; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as SilvermoonMix-Anima-Evolved (silvermoong) and Anima-Gem-2.9B (zamay).",
+			MinRAMGB:      16, RecRAMGB: 32,
+			// The card: CFG 3.5-5 / 28-50 steps, euler + sgm_uniform.
+			Steps: 28, CFG: 4.5, Scheduler: "sgm_uniform",
+			Source: Source{
+				DiffusionModel: "zamay/Anima-Gem-2.9B/Anima-Gem-2.9B-v2.safetensors",
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "Anima-Gem-2.9B v2 (zamay): the author's recommended release, RL-tuned on a third-party Anima fine-tune (SilvermoonMix V2.3); anima-gem (v1.1) stays as the first-party-only checkpoint. Not distilled: CFG 4.5 / 28 steps / euler + sgm_uniform. The card's negative prompt: \"worst quality, low quality, score_1\".",
 		},
 		{
 			Name: "realesrgan-x4plus", Kind: KindUpscaler,
@@ -815,6 +991,25 @@ func Default() []Entry {
 			Source:       Source{Civitai: "3038551"}, // https://civitai.com/models/2564226 (v1.0 AB1)
 			TriggerWords: []string{"@411llust0j1s4n,"},
 			Notes:        "AIイラストおじさん / Uncle AI illustration style (Anima). NSFW-capable.",
+		},
+		{
+			Name: "s1-dramatic-lighting-anima-v2", Kind: KindLoRA, Arch: profile.ArchAnima,
+			Rating: profile.RatingQuestionable, License: "Civitai listing: derivatives allowed, commercial rent-on-Civitai only",
+			LicenseSource: "civitai:3126711 listing",
+			LicenseFlags:  []string{LicenseNonCommercial},
+			MinRAMGB:      8, RecRAMGB: 16,
+			Source:       Source{Civitai: "3126711"}, // https://civitai.com/models/661736 (Anima V2)
+			TriggerWords: []string{"s1_dram"},
+			Notes:        "S1 Dramatic Lighting V2 (Anima): retrained on 229 images (V1: 50).",
+		},
+		{
+			Name: "ai-illust-ojisan-anima-v1.1", Kind: KindLoRA, Arch: profile.ArchAnima,
+			Rating: profile.RatingExplicit, License: "Civitai listing: derivatives allowed, commercial image/rent-on-Civitai",
+			LicenseSource: "civitai:3402553 listing",
+			MinRAMGB:      8, RecRAMGB: 16,
+			Source:       Source{Civitai: "3402553"}, // https://civitai.com/models/2564226 (v1.1 AB1)
+			TriggerWords: []string{"@411llust0j1s4n,"},
+			Notes:        "AIイラストおじさん / Uncle AI illustration style v1.1 (Anima): retuned training of v1.0. The author describes it as a living artist's style and will remove it if the artist asks. NSFW-capable.",
 		},
 		{
 			// A LoRA on Qwen-Image-2.1 is a derivative of it: the repo ships the
