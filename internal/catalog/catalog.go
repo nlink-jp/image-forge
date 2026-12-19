@@ -566,8 +566,9 @@ func Default() []Entry {
 		},
 		{
 			Name: "nova-anime-am", Arch: profile.ArchAnima, Prediction: profile.PredEps,
-			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use OK, derivatives OK, credit optional",
-			LicenseSource: "civitai:3086321 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use and derivatives allowed, credit optional — but the description's rules forbid commercial use of generated images that are not edited (or only turned black and white); the stricter reading is reported. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseReview},
+			LicenseSource: "civitai:3086321 listing + description; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
 			MinRAMGB:      8, RecRAMGB: 16,
 			// Not distilled — same as anima-yume, needs real CFG / steps (verified E2E).
 			Steps: 24, CFG: 5,

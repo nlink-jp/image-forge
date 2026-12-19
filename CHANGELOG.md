@@ -55,6 +55,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **ggml's Metal start-up messages no longer flood stderr.** The new runtime
   logs about fifty debug lines when the GPU starts; they now pass through the
   same warnings-and-errors filter as sd.cpp's own log.
+- **`nova-anime-am`'s licence now records the listing's own rules.** The
+  Civitai flags allow commercial image use, but the description forbids it for
+  unedited images; the catalog now reports the stricter reading, and that the
+  CircleStone licence still governs the weights.
 - **Two catalog sources point at their repositories' current names.**
   Comfy-Org renamed `z_image_turbo` to `Z-Image-Turbo` and
   `stable-diffusion-3.5-fp8` to `stable-diffusion-3.5`. Hugging Face still

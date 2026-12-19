@@ -68,7 +68,7 @@ var licenceSources = map[string]string{
 	// in the Anima repo: those files are Apache-2.0 by Qwen, not CircleStone's
 	// weights, so their terms are not the DiT's and not CircleStone's either.
 	"anima-yume":    "civitai:3065644 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
-	"nova-anime-am": "civitai:3086321 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+	"nova-anime-am": "civitai:3086321 listing + description; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
 	// Verified 2026-12-18: the repo's cardData declares
 	// circlestone-labs-non-commercial-license, and its LICENSE.md is
 	// byte-identical (sha256 761ed5af…) to CircleStone's.
