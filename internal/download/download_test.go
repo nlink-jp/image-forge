@@ -246,3 +246,33 @@ func TestFetchStartsOverOn416(t *testing.T) {
 		t.Errorf("dest holds %q", b)
 	}
 }
+
+// A whole .part from a source that gives only a hash (Civitai) is kept on
+// the 416 its range request gets, not downloaded again.
+func TestFetchKeepsAWholePartKnownByHashOnly(t *testing.T) {
+	body := []byte("weights")
+	h := sha256.Sum256(body)
+	var full int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		full++
+		w.Write(body)
+	}))
+	defer srv.Close()
+	dest := filepath.Join(t.TempDir(), "m.safetensors")
+	if err := os.WriteFile(dest+".part", body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Fetch(srv.URL, dest, "", Want{SHA256: hex.EncodeToString(h[:])}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if full != 0 {
+		t.Errorf("downloaded the file again %d times", full)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "weights" {
+		t.Errorf("dest holds %q", b)
+	}
+}

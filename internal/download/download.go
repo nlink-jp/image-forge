@@ -304,10 +304,14 @@ func fetchOnce(url, dest, token string, want Want, progress func(float64)) error
 		f, err = os.Create(tmp)
 		written, tot = 0, resp.ContentLength
 	case http.StatusRequestedRangeNotSatisfiable:
-		// The .part is not a prefix the server can continue (the source gave
-		// no size to check it against above): drop it so the retry starts over.
+		// Nothing follows the .part: the source gave no size to compare it
+		// with above (a Civitai file has only its hash), and it may be whole.
+		// Kept if it is the file; otherwise dropped, so the retry starts over.
+		if want.Known() && verify(tmp, want) == nil {
+			return os.Rename(tmp, dest)
+		}
 		os.Remove(tmp)
-		return fmt.Errorf("download %s: HTTP %d for a partial file; starting over", redactURL(url), resp.StatusCode)
+		return fmt.Errorf("download %s: HTTP %d for a partial file, which was removed", redactURL(url), resp.StatusCode)
 	default:
 		return fmt.Errorf("download %s: HTTP %d", redactURL(url), resp.StatusCode)
 	}
