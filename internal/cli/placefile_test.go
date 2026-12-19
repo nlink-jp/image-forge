@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nlink-jp/image-forge/internal/download"
@@ -98,4 +99,23 @@ func TestPlaceFile(t *testing.T) {
 			t.Fatalf("err=%v", err)
 		}
 	})
+}
+
+func TestWantOrLocal(t *testing.T) {
+	dir := t.TempDir()
+	have := filepath.Join(dir, "have.safetensors")
+	if err := os.WriteFile(have, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	known := download.Want{SHA256: strings.Repeat("a", 64)}
+	if w, err := wantOrLocal(known, nil, have); err != nil || w != known {
+		t.Errorf("source answered: got %+v, %v", w, err)
+	}
+	offline := errors.New("offline")
+	if w, err := wantOrLocal(download.Want{}, offline, have); err != nil || w.Known() {
+		t.Errorf("file on disk: got %+v, %v; want an unknown want and no error", w, err)
+	}
+	if _, err := wantOrLocal(download.Want{}, offline, filepath.Join(dir, "missing.safetensors")); !errors.Is(err, offline) {
+		t.Errorf("nothing on disk: got %v, want the source's error", err)
+	}
 }

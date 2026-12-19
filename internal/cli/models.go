@@ -564,6 +564,22 @@ func sourceWant(u, token string) (download.Want, error) {
 	return download.HFWant(u, token)
 }
 
+// wantOrLocal settles what a pull checks a file against when asking the
+// source failed (offline, an expired token): with the file already on disk
+// under the name it would get, the pull goes on without the check, as it did
+// before checks existed, and says so; without it there is nothing to reuse and
+// the error stands.
+func wantOrLocal(want download.Want, wantErr error, local string) (download.Want, error) {
+	if wantErr == nil {
+		return want, nil
+	}
+	if haveFile(local) {
+		fmt.Fprintf(os.Stderr, "warning: could not check %s against the source (%v); using the file on disk unchecked\n", filepath.Base(local), wantErr)
+		return download.Want{}, nil
+	}
+	return download.Want{}, wantErr
+}
+
 func haveFile(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Size() > 0
@@ -661,6 +677,7 @@ func modelsPull(args []string) error {
 		filename   string
 		fetchToken string
 		want       download.Want
+		wantErr    error // asking the source failed; see wantOrLocal
 	)
 	if strings.HasPrefix(srcRef, "civitai:") {
 		vid := strings.TrimPrefix(srcRef, "civitai:")
@@ -682,9 +699,7 @@ func modelsPull(args []string) error {
 			return err
 		}
 		fetchToken = conf.ResolveHFToken()
-		if want, err = sourceWant(url, fetchToken); err != nil {
-			return fmt.Errorf("models pull: %w", err)
-		}
+		want, wantErr = sourceWant(url, fetchToken)
 	}
 	if regName == "" {
 		regName = strings.TrimSuffix(filename, filepath.Ext(filename))
@@ -711,6 +726,9 @@ func modelsPull(args []string) error {
 	// a generic upstream basename — e.g. diffusion_pytorch_model.safetensors (xinsir
 	// ControlNet) or pytorch_lora_weights.safetensors (the LCM LoRAs) — don't collide
 	// in the models dir and silently reuse each other's bytes.
+	if want, err = wantOrLocal(want, wantErr, filepath.Join(store.ModelsDir(), regName+filepath.Ext(filename))); err != nil {
+		return fmt.Errorf("models pull: %w", err)
+	}
 	dest, have, err := placeFile(store.ModelsDir(), regName+filepath.Ext(filename), want, download.FileSHA256)
 	if err != nil {
 		return fmt.Errorf("models pull: %w", err)
@@ -741,6 +759,7 @@ func modelsPull(args []string) error {
 	if vaeSrc != "" {
 		if vURL, vName, verr := download.Resolve("hf:" + vaeSrc); verr == nil {
 			vWant, err := sourceWant(vURL, conf.ResolveHFToken())
+			vWant, err = wantOrLocal(vWant, err, filepath.Join(store.ModelsDir(), vName))
 			if err != nil {
 				return fmt.Errorf("models pull: VAE: %w", err)
 			}
@@ -817,6 +836,7 @@ func pullMultiComponent(e catalog.Entry, regName string, conf config.Config) err
 			url, name, err = download.Resolve("hf:" + ref)
 			if err == nil {
 				want, err = sourceWant(url, hfToken)
+				want, err = wantOrLocal(want, err, filepath.Join(store.ModelsDir(), name))
 			}
 		}
 		if err != nil {
