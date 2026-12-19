@@ -552,3 +552,25 @@ func TestEntrySamplingSettingsAreValid(t *testing.T) {
 		}
 	}
 }
+
+func TestZImageBaseNeedsFlashAttention(t *testing.T) {
+	e, ok := Find("z-image")
+	if !ok {
+		t.Fatal("z-image not in the catalog")
+	}
+	if p := e.Profile(); !p.FlashAttn || p.CFG != 4 || !p.NegativeOK {
+		t.Errorf("z-image profile: %+v", p)
+	}
+	if p := mustFind(t, "z-image-turbo").Profile(); p.FlashAttn {
+		t.Error("z-image-turbo renders without flash attention; it should not force it")
+	}
+}
+
+func mustFind(t *testing.T, name string) Entry {
+	t.Helper()
+	e, ok := Find(name)
+	if !ok {
+		t.Fatalf("%s not in the catalog", name)
+	}
+	return e
+}

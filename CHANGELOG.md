@@ -21,6 +21,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **New catalog models** (older versions stay under their names):
   - `flux2-klein-4b` and `flux2-klein-base-4b` — FLUX.2 [klein] 4B, Apache-2.0,
     under the new `flux2` architecture (`--arch flux2` for your own files).
+  - `z-image` — the undistilled Z-Image base (Apache-2.0): CFG 4, 28 steps,
+    negative prompts work. It always runs with flash attention: without it,
+    its attention overflows on Metal and the image comes out white.
   - `qwen-image-2.1-turbo` — 8 steps on its own sigma schedule; about 2 minutes
     at 1024x1024 on an M2 Max where `qwen-image-2.1` takes 20.
   - `illustrious-xl-v2` (OnomaAI, OpenRAIL-M per its card) and

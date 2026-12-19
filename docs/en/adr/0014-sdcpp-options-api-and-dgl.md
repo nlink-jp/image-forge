@@ -127,11 +127,16 @@ libraries, on an M2 Max):
   auto mode, so image-forge sets `flash_attn_mode` explicitly.
 - The GUI (image-forge-gui) bakes in the CLI; it picks up this change only with its own release.
 
-- **Z-Image base does not render on Metal at this pin.** Its DiT gives a white image under
-  sd.cpp's own API with Metal — at CFG 1 and 4, at 512 and 1024, from leejet's Q8_0 GGUF and
-  from Comfy-Org's int8 convrot file alike — and renders on the CPU backend; Z-Image Turbo
-  renders on Metal at bf16 and Q8_0. It is an upstream Metal defect, not something the binding
-  can work around, so the catalog does not ship Z-Image base until a pin renders it.
+- **Z-Image base needs flash attention.** With sd.cpp's plain attention its DiT overflows half
+  precision on Metal and the image comes out white — at CFG 1 and 4, at 512 and 1024 — while
+  it renders on the CPU backend; Z-Image Turbo renders either way. Upstream knows it as
+  numerical overflow (leejet/stable-diffusion.cpp#1488, on CUDA) and suggests the
+  `linear_scale` / `attn_scale` context options. Measured here with Comfy-Org's int8 convrot
+  DiT: flash attention alone renders it, and `linear_scale` without flash attention does not
+  (`attn_scale` acts only on the flash path). leejet's Q8_0 GGUF stays white even with flash
+  attention and is not used. So a profile can require flash attention (`FlashAttn`), which
+  wins over the config and over `--flash-attn=false` (with a warning), and the `z-image`
+  entry sets it.
 
 ## Alternatives considered
 

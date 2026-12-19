@@ -583,6 +583,30 @@ func Default() []Entry {
 			Notes: "Efficient turbo model. Multi-component (DiT + Qwen-3-4B LLM + VAE), ~20 GB.",
 		},
 		{
+			// The undistilled Z-Image: the same text encoder and VAE as the
+			// Turbo, real CFG. The DiT is Comfy-Org's int8 convrot repackage
+			// (6.2 GB); Tongyi's own weights are a diffusers folder.
+			//
+			// It needs flash attention. With sd.cpp's plain attention on Metal
+			// its activations overflow half precision and the image comes out
+			// white (upstream leejet/stable-diffusion.cpp#1488, the same on
+			// CUDA); flash attention renders it, with no scaling needed.
+			// leejet/Z-Image-GGUF's Q8_0 stays white even with flash attention,
+			// so it is not used.
+			Name: "z-image", Arch: profile.ArchZImage, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "Apache-2.0 (Tongyi-MAI/Z-Image)",
+			LicenseSource: "Tongyi-MAI/Z-Image",
+			MinRAMGB:      16, RecRAMGB: 32,
+			// The card: guidance 3-5, 28-50 steps.
+			Steps: 28, CFG: 4, FlashAttn: true,
+			Source: Source{
+				DiffusionModel: "Comfy-Org/Z-Image/split_files/diffusion_models/z_image_int8_convrot.safetensors",
+				LLM:            "Comfy-Org/Z-Image-Turbo/split_files/text_encoders/qwen_3_4b.safetensors",
+				VAE:            "Comfy-Org/Z-Image-Turbo/split_files/vae/ae.safetensors",
+			},
+			Notes: "Z-Image (Tongyi-MAI), the undistilled base of z-image-turbo: more diverse, follows negative prompts — CFG 4 / 28 steps. Multi-component (int8 convrot DiT 6.2 GB + Qwen3-4B LLM + VAE, both shared with z-image-turbo). Always runs with flash attention, which it needs.",
+		},
+		{
 			// Three files from three repos, under two licences. The DiT (a GGUF
 			// conversion by sd.cpp's author) and the VAE (Comfy-Org's repackage) are
 			// Qwen-Image-2.1 weights: the Qwen Research License of Qwen/Qwen-Image-2.1

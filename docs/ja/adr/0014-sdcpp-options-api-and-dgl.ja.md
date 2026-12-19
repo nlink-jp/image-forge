@@ -128,11 +128,16 @@ M2 Max 上）:
 - GUI（image-forge-gui）は CLI を同梱している。この変更が GUI に入るのは、GUI 自身のリリース
   のときである。
 
-- **この固定点では、Z-Image base が Metal で描画できない。** sd.cpp の API を直接使っても、
-  Metal では DiT が白い画像を返す。CFG 1 と 4、512 と 1024、leejet の Q8_0 GGUF と
-  Comfy-Org の int8 convrot のどちらでも同じで、CPU バックエンドでは描画できる。
-  Z-Image Turbo は Metal でも bf16・Q8_0 とも描画できる。上流の Metal の不具合で、結合の側では
-  回避できない。そのため、描画できる固定点に移るまで Z-Image base はカタログに載せない。
+- **Z-Image base には flash attention が要る。** sd.cpp の通常の attention では、Metal 上で
+  DiT の値が半精度からあふれて白い画像になる（CFG 1 と 4、512 と 1024 で同じ）。CPU
+  バックエンドでは描画でき、Z-Image Turbo はどちらでも描画できる。上流はこれを数値の
+  あふれとして把握しており（leejet/stable-diffusion.cpp#1488、CUDA での報告）、
+  コンテキストの `linear_scale` / `attn_scale` を勧めている。Comfy-Org の int8 convrot の DiT で
+  ここで測ると、flash attention だけで描画でき、flash attention なしの `linear_scale` では
+  描画できなかった（`attn_scale` は flash の経路でしか効かない）。leejet の Q8_0 GGUF は
+  flash attention でも白いままなので使わない。そこでプロファイルが flash attention を
+  必須にできるようにした（`FlashAttn`）。設定と `--flash-attn=false` より優先し（後者には
+  警告を出す）、`z-image` の項目がこれを指定する。
 
 ## Alternatives considered
 

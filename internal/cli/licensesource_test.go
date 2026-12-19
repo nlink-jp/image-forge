@@ -78,6 +78,7 @@ var licenceSources = map[string]string{
 	"juggernaut-xl-ragnarok":        "Kandoo/Juggernaut-XL-Ragnarok card + civitai:1759168 listing",
 	"flux2-klein-4b":                "black-forest-labs/FLUX.2-klein-4B",
 	"flux2-klein-base-4b":           "black-forest-labs/FLUX.2-klein-base-4B",
+	"z-image":                       "Tongyi-MAI/Z-Image",
 	"qwen-image-2.1-turbo":          "Qwen/Qwen-Image-2.1-Turbo LICENSE; the text encoder is Apache-2.0 (Qwen/Qwen3-VL-8B-Instruct)",
 	"anima-turbo-v1.2":              "circlestone-labs/Anima LICENSE.md",
 	"anima-yume-v1.5":               "civitai:3300637 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
