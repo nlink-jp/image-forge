@@ -23,28 +23,29 @@ package engine
 // pass it belongs to; the others are passed on with pass -1. With data NULL
 // the event is dropped: the callback stays registered between renders so that
 // sd.cpp never falls back to printing its own progress bar on stdout, which is
-// the MCP channel.
-extern void goGenProgress(char* stage, char* detail, int pass, int64_t completed, int64_t total, void* data);
+// the MCP channel. data carries a cgo.Handle, an integer: it crosses as a
+// uintptr_t and becomes a void* only on the C side, as cgo.Handle's docs ask.
+extern void goGenProgress(char* stage, char* detail, int pass, int64_t completed, int64_t total, uintptr_t data);
 static void ifg_progress(const sd_generation_progress_t* p, void* data) {
 	if (data == NULL) return;
 	int pass = -1;
 	if (p->stage && strcmp(p->stage, "sampling") == 0 && p->stage_data)
 		pass = ((const sd_sampling_progress_t*)p->stage_data)->sample_pass;
 	goGenProgress((char*)(p->stage ? p->stage : ""), (char*)(p->detail ? p->detail : ""),
-	              pass, p->completed, p->total, data);
+	              pass, p->completed, p->total, (uintptr_t)data);
 }
 static sd_progress_options_t ifg_quiet(void) {
 	sd_progress_options_t o;
 	memset(&o, 0, sizeof o); // console_progress off, previews off
 	return o;
 }
-static sd_status_t ifg_ctx_progress(sd_ctx_t* ctx, void* data) {
+static sd_status_t ifg_ctx_progress(sd_ctx_t* ctx, uintptr_t data) {
 	sd_progress_options_t o = ifg_quiet();
-	return sd_ctx_set_progress_callback(ctx, ifg_progress, data, &o);
+	return sd_ctx_set_progress_callback(ctx, ifg_progress, (void*)data, &o);
 }
-static sd_status_t ifg_upscaler_progress(sd_upscaler_t* u, void* data) {
+static sd_status_t ifg_upscaler_progress(sd_upscaler_t* u, uintptr_t data) {
 	sd_progress_options_t o = ifg_quiet();
-	return sd_upscaler_set_progress_callback(u, ifg_progress, data, &o);
+	return sd_upscaler_set_progress_callback(u, ifg_progress, (void*)data, &o);
 }
 
 // sd.cpp drops every log line — its own and ggml's, errors included — unless a
@@ -356,7 +357,7 @@ func Open(p OpenParams) (Session, error) {
 	s := &sdSession{ctx: ctx, open: p}
 	// Registered from the start, with no sink: sd.cpp then never prints its own
 	// progress to stdout, model loading included.
-	if err := statusErr(C.ifg_ctx_progress(ctx, nil), "progress callback"); err != nil {
+	if err := statusErr(C.ifg_ctx_progress(ctx, 0), "progress callback"); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -395,8 +396,8 @@ type genSink struct {
 }
 
 //export goGenProgress
-func goGenProgress(stage, detail *C.char, pass C.int, completed, total C.int64_t, data unsafe.Pointer) {
-	if data == nil {
+func goGenProgress(stage, detail *C.char, pass C.int, completed, total C.int64_t, data C.uintptr_t) {
+	if data == 0 {
 		return
 	}
 	s, ok := cgo.Handle(data).Value().(*genSink)
@@ -636,7 +637,7 @@ const cancelRepeat = 50 * time.Millisecond
 
 func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *generationProgress, cancel func()) (func(), error) {
 	h := cgo.NewHandle(&genSink{events: events, plan: plan})
-	if err := statusErr(C.ifg_ctx_progress(s.ctx, unsafe.Pointer(h)), "progress callback"); err != nil {
+	if err := statusErr(C.ifg_ctx_progress(s.ctx, C.uintptr_t(h)), "progress callback"); err != nil {
 		h.Delete()
 		return nil, err
 	}
@@ -663,7 +664,7 @@ func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *genera
 	}()
 	return func() {
 		close(done)
-		C.ifg_ctx_progress(s.ctx, nil) // keep a callback, drop the sink
+		C.ifg_ctx_progress(s.ctx, 0) // keep a callback, drop the sink
 		h.Delete()
 	}, nil
 }
@@ -842,10 +843,10 @@ func Upscale(p UpscaleParams) error {
 		h = cgo.NewHandle(&genSink{events: p.Events, tiles: &tileProgress{}})
 		defer h.Delete()
 	}
-	if err := statusErr(C.ifg_upscaler_progress(up, unsafe.Pointer(uintptr(h))), "progress callback"); err != nil {
+	if err := statusErr(C.ifg_upscaler_progress(up, C.uintptr_t(h)), "progress callback"); err != nil {
 		return err
 	}
-	defer C.ifg_upscaler_progress(up, nil) // detach before the handle goes
+	defer C.ifg_upscaler_progress(up, 0) // detach before the handle goes
 
 	img, _, _, err := loadImageTensor(p.InputPath, 3)
 	if err != nil {
