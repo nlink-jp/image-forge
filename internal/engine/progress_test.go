@@ -154,3 +154,25 @@ func TestImg2ImgBatchEncodeIsTheInput(t *testing.T) {
 		{"sampling", "", 2, 3, 3, "image 2/2: step 3/3", sampledShare},
 	})
 }
+
+// The upscaler reports render stages: only tiling counts tiles.
+func TestUpscaleStagesAreNamed(t *testing.T) {
+	var tp tileProgress
+	for _, c := range []struct {
+		stage            string
+		completed, total int
+		msg              string
+		frac             float64
+	}{
+		{"executing", 0, 0, "starting", 0},
+		{"loading", 10, 20, "loading the model (10/20 tensors)", 0},
+		{"tiling", 1, 4, "tile 1/4", 0.25},
+		{"tiling", 4, 4, "tile 4/4", 1},
+		{"preparing", 0, 0, "preparing", 1},
+	} {
+		f, msg := tp.stageEvent(c.stage, c.completed, c.total)
+		if msg != c.msg || f != c.frac {
+			t.Errorf("%s (%d/%d) = %v %q, want %v %q", c.stage, c.completed, c.total, f, msg, c.frac, c.msg)
+		}
+	}
+}

@@ -409,7 +409,7 @@ func goGenProgress(stage, detail *C.char, pass C.int, completed, total C.int64_t
 		msg string
 	)
 	if s.tiles != nil {
-		p, msg = s.tiles.event(int(completed), int(total))
+		p, msg = s.tiles.stageEvent(C.GoString(stage), int(completed), int(total))
 	} else {
 		p, msg = s.plan.event(C.GoString(stage), C.GoString(detail), int(pass), int64(completed), int64(total))
 	}

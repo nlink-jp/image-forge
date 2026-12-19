@@ -143,10 +143,30 @@ func (g *generationProgress) rise(f float64) {
 	}
 }
 
-// tileProgress is the older callback's (step, steps) for a pass that counts
-// tiles — the standalone ESRGAN upscale — kept rising and named for what it
-// counts.
+// tileProgress follows the standalone ESRGAN upscale. Since master-1258 the
+// upscaler runs as a DGL program and reports the same stages as a render:
+// only "tiling" counts tiles; the others are named, holding the fraction.
 type tileProgress struct{ last float64 }
+
+func (t *tileProgress) stageEvent(stage string, completed, total int) (float64, string) {
+	switch stage {
+	case "tiling":
+		if total > 0 {
+			return t.event(completed, total)
+		}
+		return t.last, "upscaling"
+	case "executing":
+		return t.last, "starting"
+	case "loading":
+		if total > 0 {
+			return t.last, fmt.Sprintf("loading the model (%d/%d tensors)", completed, total)
+		}
+		return t.last, "loading the model"
+	case "":
+		return t.last, "upscaling"
+	}
+	return t.last, stage
+}
 
 func (t *tileProgress) event(step, steps int) (float64, string) {
 	if steps > 0 {
