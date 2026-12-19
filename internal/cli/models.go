@@ -569,6 +569,11 @@ func sourceWant(u, token string) (download.Want, error) {
 // under the name it would get, the pull goes on without the check, as it did
 // before checks existed, and says so; without it there is nothing to reuse and
 // the error stands.
+//
+// Only for a model's own file, stored under its registry name. A component or
+// a VAE keeps its upstream name, which other sources share (ae.safetensors is
+// FLUX.1's VAE in one repository and FLUX.2's in another), so reusing one
+// unchecked could register the wrong file; those pulls need the source.
 func wantOrLocal(want download.Want, wantErr error, local string) (download.Want, error) {
 	if wantErr == nil {
 		return want, nil
@@ -758,8 +763,9 @@ func modelsPull(args []string) error {
 	var vaePath string
 	if vaeSrc != "" {
 		if vURL, vName, verr := download.Resolve("hf:" + vaeSrc); verr == nil {
+			// No unchecked reuse here: a VAE is stored under its upstream
+			// name, which another source may share (see wantOrLocal).
 			vWant, err := sourceWant(vURL, conf.ResolveHFToken())
-			vWant, err = wantOrLocal(vWant, err, filepath.Join(store.ModelsDir(), vName))
 			if err != nil {
 				return fmt.Errorf("models pull: VAE: %w", err)
 			}
@@ -835,8 +841,9 @@ func pullMultiComponent(e catalog.Entry, regName string, conf config.Config) err
 		} else {
 			url, name, err = download.Resolve("hf:" + ref)
 			if err == nil {
+				// No unchecked reuse: components keep their upstream names,
+				// which other sources share (see wantOrLocal).
 				want, err = sourceWant(url, hfToken)
-				want, err = wantOrLocal(want, err, filepath.Join(store.ModelsDir(), name))
 			}
 		}
 		if err != nil {
