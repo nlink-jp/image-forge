@@ -188,9 +188,9 @@ func runGen(args []string) error {
 	metaModelName := modelDisplayName(mName, *modelPath)
 
 	// Flash attention defaults from config; --flash-attn overrides for this run.
-	flashOn := conf.FlashAttn()
-	if set["flash-attn"] {
-		flashOn = *flashAttn
+	flashOn, flashWarn := flashAttnFor(conf.FlashAttn(), set["flash-attn"], *flashAttn, res.Profile)
+	if flashWarn != "" {
+		fmt.Fprintln(os.Stderr, flashWarn)
 	}
 
 	// VAE tiling defaults from config; --vae-tiling overrides for this run.

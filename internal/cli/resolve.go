@@ -646,3 +646,20 @@ func orStr(o *string, d string) string {
 	}
 	return d
 }
+
+// flashAttnFor decides flash attention for a load: the config's setting, the
+// run's --flash-attn when given (flagSet), and the model's own need, which
+// wins. A run that asks for it off on such a model gets it on and a warning.
+func flashAttnFor(confOn, flagSet, flagOn bool, prof profile.Profile) (on bool, warning string) {
+	on = confOn
+	if flagSet {
+		on = flagOn
+	}
+	if prof.FlashAttn {
+		if !on && flagSet {
+			warning = "warning: this model renders a blank image without flash attention; --flash-attn=false ignored"
+		}
+		on = true
+	}
+	return on, warning
+}

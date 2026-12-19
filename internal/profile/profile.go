@@ -73,7 +73,12 @@ type Profile struct {
 	// Sigmas, when set, is the model's own sigma schedule (one more value
 	// than steps), e.g. a distilled model's fixed 8-step list. It replaces
 	// Steps and Scheduler unless the user asks for a step count.
-	Sigmas       []float64
+	Sigmas []float64
+	// FlashAttn says the model renders only with flash attention: its plain
+	// attention overflows half precision on Metal and the image comes out
+	// white (Z-Image base at sd.cpp master-1258). It turns flash attention on
+	// whatever the config says.
+	FlashAttn    bool
 	Steps        int
 	CFG          float64
 	Width        int

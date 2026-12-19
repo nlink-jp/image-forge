@@ -90,6 +90,7 @@ type Entry struct {
 	Sampler      string    // sampler override ("" = arch default)
 	Scheduler    string    // scheduler override ("" = sd.cpp's choice)
 	Sigmas       []float64 // the model's own sigma schedule (see profile.Profile.Sigmas)
+	FlashAttn    bool      // the model needs flash attention (see profile.Profile.FlashAttn)
 	PromptPrefix string    // e.g. Pony-family score tags
 	Notes        string
 	Experimental bool // e.g. v-pred models pending sd.cpp verification
@@ -222,6 +223,9 @@ func (e Entry) Profile() profile.Profile {
 	if len(e.Sigmas) > 0 {
 		p.Sigmas = e.Sigmas
 		p.Steps = len(e.Sigmas) - 1
+	}
+	if e.FlashAttn {
+		p.FlashAttn = true
 	}
 	if e.PromptPrefix != "" {
 		p.PromptPrefix = e.PromptPrefix

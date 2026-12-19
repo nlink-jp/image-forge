@@ -170,9 +170,9 @@ func buildRender(r RenderRequest) (engine.Request, engine.OpenParams, string, in
 		VAEPath:        req.VAEPath,
 		ControlNet:     controlNet,
 		Prediction:     pred,
-		// Flash attention is a process-global setting (config), constant across
-		// requests, so it stays out of reloadKey — it never triggers a reload.
-		FlashAttn: conf.FlashAttn(),
+		// Flash attention comes from the config and the model's own need; the
+		// model's files are in reloadKey, so a model that changes it reloads.
+		FlashAttn: func() bool { on, _ := flashAttnFor(conf.FlashAttn(), false, false, res.Profile); return on }(),
 		WType:     conf.WType(),
 	}
 	key := reloadKey(op)

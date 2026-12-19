@@ -14,6 +14,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
   and the MCP `generate` tool use them unless told otherwise. `--scheduler`
   still wins; `--steps` replaces a fixed sigma list with the scheduler at that
   step count. The sigmas used are recorded in the PNG's image-forge metadata.
+- **A model's profile can require flash attention.** For a model that renders
+  a blank image without it, `gen`, `serve` and the MCP `generate` tool turn
+  flash attention on whatever the config says; `--flash-attn=false` on such a
+  model is ignored with a warning.
 - **New catalog models** (older versions stay under their names):
   - `flux2-klein-4b` and `flux2-klein-base-4b` — FLUX.2 [klein] 4B, Apache-2.0,
     under the new `flux2` architecture (`--arch flux2` for your own files).

@@ -304,6 +304,8 @@ Makefile                    build/build-engine/deps/test/vet/clean/build-all
   set at load) and `vae_tiling` (`Request.VAETiling` → `g.vae_tiling_params.enabled`, set
   per-render) both default OFF because they change same-seed output slightly; each has a
   `gen --flash-attn` / `--vae-tiling` override and is also honored by `serve`/`mcp` via config.
+  A profile can **require** flash attention (`Profile.FlashAttn`, from the catalog entry):
+  `flashAttnFor` turns it on over the config and over `--flash-attn=false` (warning).
   `vae_tiling` is the escape hatch for high-res VAE-decode OOM on 16 GB (sd.cpp falls back to a
   256px tile when `tile_size`/`rel_size` are 0). sd.cpp also has an `auto_fit` ctx mode that
   auto-tiles on actual OOM, but it bundles discrete-GPU param-offload logic and logs a scary
