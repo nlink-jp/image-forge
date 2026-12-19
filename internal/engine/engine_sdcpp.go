@@ -94,7 +94,6 @@ static void ifg_dgl_tensor(sd_dgl_input_t* in, const char* name, const sd_tensor
 import "C"
 
 import (
-	"time"
 	"context"
 	"errors"
 	"fmt"
@@ -108,6 +107,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -627,22 +627,24 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 	return nil
 }
 
-// watch points the context's progress at events for one render and wires ctx
-// cancellation to cancel. The returned func undoes both; call it once the
-// render returns (before reading its result, so the watcher cannot cancel a
-// later render).
 // cancelRepeat is how often a cancelled render repeats its cancel request
 // until sd.cpp, which ignores one made while it is not executing, acts on it.
 const cancelRepeat = 50 * time.Millisecond
 
+// watch points the context's progress at events for one render and wires ctx
+// cancellation to cancel. The returned func undoes both; call it once the
+// render returns (before reading its result). It waits for the watcher to
+// stop first: a cancel still in flight holds sd.cpp's context lock, which
+// would make the next call find the context busy, or cancel a later render.
 func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *generationProgress, cancel func()) (func(), error) {
 	h := cgo.NewHandle(&genSink{events: events, plan: plan})
 	if err := statusErr(C.ifg_ctx_progress(s.ctx, C.uintptr_t(h)), "progress callback"); err != nil {
 		h.Delete()
 		return nil, err
 	}
-	done := make(chan struct{})
+	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(stopped)
 		select {
 		case <-ctx.Done():
 		case <-done:
@@ -664,7 +666,13 @@ func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *genera
 	}()
 	return func() {
 		close(done)
-		C.ifg_ctx_progress(s.ctx, 0) // keep a callback, drop the sink
+		<-stopped
+		// Keep a callback, drop the sink. With the watcher stopped nothing
+		// else holds the context, so this cannot find it busy; were it to
+		// fail, the sink must stay valid rather than be freed under sd.cpp.
+		if C.ifg_ctx_progress(s.ctx, 0) != C.SD_STATUS_OK {
+			return
+		}
 		h.Delete()
 	}, nil
 }
