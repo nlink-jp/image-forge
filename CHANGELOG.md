@@ -11,9 +11,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **A model's profile can set its scheduler and its own sigma schedule.** A
   catalog entry now carries a sampler, a scheduler or a fixed list of sigmas
   (as distilled models such as Qwen-Image-2.1 Turbo need), and `gen`, `serve`
-  and the MCP `generate` tool use them unless told otherwise. `--scheduler`
-  still wins; `--steps` replaces a fixed sigma list with the scheduler at that
-  step count. The sigmas used are recorded in the PNG's image-forge metadata.
+  and the MCP `generate` tool use them unless told otherwise. Asking for a
+  scheduler (`--scheduler`) or a step count (`--steps`) replaces a fixed sigma
+  list. The sigmas used are recorded in the PNG's image-forge metadata.
 - **A model's profile can require flash attention.** For a model that renders
   a blank image without it, `gen`, `serve` and the MCP `generate` tool turn
   flash attention on whatever the config says; `--flash-attn=false` on such a

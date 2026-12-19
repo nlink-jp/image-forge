@@ -70,7 +70,7 @@ Start from the architecture defaults and override only the gotchas.
 | `License` | The upstream license; append `(verify)` / "see Civitai listing" when a community merge's terms are unclear. |
 | `Steps` / `CFG` / `Sampler` / `Scheduler` | Only when the model's card recommends other values than the arch defaults (a base model of a distilled family, a card that names DPM++ 2M SDE Karras). Names are sd.cpp's (`engine.Samplers()` / `Schedulers()`); a test rejects any other. |
 | `FlashAttn` | Only for a model that renders a blank image without flash attention (Z-Image base on Metal). It forces flash attention on for that model. |
-| `Sigmas` | A model that ships its own fixed sigma schedule (Qwen-Image-2.1 Turbo): the values, ending in 0. It sets the step count; `--steps` drops it. |
+| `Sigmas` | A model that ships its own fixed sigma schedule (Qwen-Image-2.1 Turbo): the values, ending in 0. It sets the step count; `--steps` or `--scheduler` drops it. |
 | `MinRAMGB` / `RecRAMGB` | SDXL: `16` / `32`. SD1.5: `8` / `16`. FLUX/SD3.5-large: `16` (Q4) / `32`. |
 
 ### Per-model gotchas to encode

@@ -390,8 +390,8 @@ image-forge gen -m qwen-image-2.1 -o cat.png \
 - **`qwen-image-2.1-turbo` is the fast one**: 8 steps on the model's own
   fixed sigma schedule, CFG 1 — about 2 minutes at 1024x1024 on an M2 Max
   instead of 20. It shares the encoder and VAE with `qwen-image-2.1`, so only
-  its 7.3 GB DiT is downloaded when that one is installed. `--steps` swaps the
-  fixed schedule for the default scheduler, which Qwen has not evaluated. The
+  its 7.3 GB DiT is downloaded when that one is installed. `--steps` or
+  `--scheduler` replaces the fixed schedule, which Qwen has not evaluated. The
   same research-only terms and size limit apply.
 - **Research and evaluation only.** The weights are under the Qwen Research
   License: no commercial use, and the licence makes no exception for generated

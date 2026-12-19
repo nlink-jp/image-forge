@@ -25,3 +25,16 @@ func TestApplyProfileSigmasAndScheduler(t *testing.T) {
 		t.Errorf("a step count asked for drops the schedule: got %v / %d", req.Sigmas, req.Steps)
 	}
 }
+
+func TestOverrideSchedulerDropsTheModelsSchedule(t *testing.T) {
+	prof := profile.Profile{Sampler: "euler", CFG: 1, Sigmas: []float64{1, 0.9, 0.5, 0}}
+	req := applyProfile("m", "", "p", 1, 1, "", 0.6, nil, "o.png", prof, genOverrides{})
+	overrideScheduler(&req, "")
+	if req.Sigmas == nil {
+		t.Error("no scheduler asked for: the schedule must stay")
+	}
+	overrideScheduler(&req, "karras")
+	if req.Sigmas != nil || req.Scheduler != "karras" || req.Steps != 3 {
+		t.Errorf("scheduler asked for: got sigmas %v, scheduler %q, steps %d", req.Sigmas, req.Scheduler, req.Steps)
+	}
+}

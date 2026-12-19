@@ -650,7 +650,7 @@ func Default() []Entry {
 				LLM:            "Qwen/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
 				VAE:            "Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors",
 			},
-			Notes: "Qwen-Image-2.1 Turbo (Qwen): 8 steps on its own fixed sigma schedule, CFG 1, euler — about a fifth of qwen-image-2.1's time. Multi-component (int8 convrot DiT 7.3 GB + the Qwen3-VL-8B LLM and VAE shared with qwen-image-2.1). --steps replaces the schedule with the default scheduler, which Qwen has not evaluated. Same 1440x1440 limit as qwen-image-2.1. Research-only weights.",
+			Notes: "Qwen-Image-2.1 Turbo (Qwen): 8 steps on its own fixed sigma schedule, CFG 1, euler — about a fifth of qwen-image-2.1's time. Multi-component (int8 convrot DiT 7.3 GB + the Qwen3-VL-8B LLM and VAE shared with qwen-image-2.1). --steps or --scheduler replaces the schedule, which Qwen has not evaluated. Same 1440x1440 limit as qwen-image-2.1. Research-only weights.",
 		},
 		{
 			Name: "noobai-xl-vpred", Arch: profile.ArchSDXL, Prediction: profile.PredVPred,

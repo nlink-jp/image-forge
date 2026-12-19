@@ -663,3 +663,15 @@ func flashAttnFor(confOn, flagSet, flagOn bool, prof profile.Profile) (on bool, 
 	}
 	return on, warning
 }
+
+// overrideScheduler applies a scheduler the user asked for. A model's own
+// sigma schedule (Profile.Sigmas) takes the place of any scheduler in sd.cpp,
+// so asking for one drops the schedule, as asking for a step count does; its
+// step count stays.
+func overrideScheduler(req *engine.Request, scheduler string) {
+	if scheduler == "" {
+		return
+	}
+	req.Scheduler = scheduler
+	req.Sigmas = nil
+}

@@ -355,7 +355,7 @@ image-forge gen -m qwen-image-2.1 -o cat.png \
 - **速いのは `qwen-image-2.1-turbo`**: モデル専用の固定の sigma 列で 8 ステップ、
   CFG 1。M2 Max で 1024x1024 が 20 分ではなく約 2 分で済む。エンコーダと VAE は
   `qwen-image-2.1` と共通なので、そちらを入れてあれば DiT（7.3 GB）だけを取得する。
-  `--steps` を指定すると固定の sigma 列が既定のスケジューラに置き換わるが、
+  `--steps` か `--scheduler` を指定すると固定の sigma 列は使われなくなるが、
   その組み合わせを Qwen は評価していない。研究目的限定の条項とサイズの上限は同じ。
 - **研究・評価目的に限る。** 重みは Qwen Research License で、商用利用は不可。
   生成した画像を例外とする条項もない。条項と帰属表示は `models list` に出る。

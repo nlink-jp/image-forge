@@ -137,7 +137,7 @@ func runGen(args []string) error {
 	req.ControlStrength = *ctrlStr
 	req.Canny = *canny
 	if set["scheduler"] {
-		req.Scheduler = *scheduler
+		overrideScheduler(&req, *scheduler)
 	}
 	// Flow-matching / distilled guidance knobs (Flux & SD3.5); 0 = keep the default.
 	req.Guidance = *guidance
