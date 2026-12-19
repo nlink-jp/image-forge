@@ -178,3 +178,71 @@ func TestFetchVerifies(t *testing.T) {
 		t.Errorf("size mismatch: err=%v", err)
 	}
 }
+
+// A .part as long as the file (its check was interrupted) is checked and
+// kept without asking the server for anything past its end; one that is the
+// right length but the wrong bytes, or longer, is dropped and fetched again.
+func TestFetchFinishesAWholePart(t *testing.T) {
+	body := []byte("weights")
+	h := sha256.Sum256(body)
+	want := Want{SHA256: hex.EncodeToString(h[:]), Size: int64(len(body))}
+	var ranged int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			ranged++
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Write(body)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+
+	for _, c := range []struct{ name, part string }{
+		{"whole", "weights"},
+		{"same length, other bytes", "WEIGHTS"},
+		{"longer", "weights and more"},
+	} {
+		dest := filepath.Join(dir, "m.safetensors")
+		os.Remove(dest)
+		if err := os.WriteFile(dest+".part", []byte(c.part), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Fetch(srv.URL, dest, "", want, nil); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if b, _ := os.ReadFile(dest); string(b) != "weights" {
+			t.Errorf("%s: dest holds %q", c.name, b)
+		}
+		if _, err := os.Stat(dest + ".part"); !os.IsNotExist(err) {
+			t.Errorf("%s: .part left behind", c.name)
+		}
+	}
+	if ranged != 0 {
+		t.Errorf("asked the server for a range %d times", ranged)
+	}
+}
+
+// Without a size to check against, a 416 drops the .part so the next attempt
+// starts over instead of failing the same way every time.
+func TestFetchStartsOverOn416(t *testing.T) {
+	body := []byte("weights")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Write(body)
+	}))
+	defer srv.Close()
+	dest := filepath.Join(t.TempDir(), "m.safetensors")
+	if err := os.WriteFile(dest+".part", []byte("weights"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Fetch(srv.URL, dest, "", Want{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "weights" {
+		t.Errorf("dest holds %q", b)
+	}
+}

@@ -262,6 +262,19 @@ func fetchOnce(url, dest, token string, want Want, progress func(float64)) error
 	if fi, serr := os.Stat(tmp); serr == nil {
 		start = fi.Size()
 	}
+	// A .part already as long as the file is one whose check was interrupted
+	// (the hash of a multi-GB file takes a while): check it now rather than
+	// ask the server for the bytes after its end, which it refuses with 416.
+	// One that is longer, or fails the check, is not the file: start over.
+	if want.Size > 0 && start >= want.Size {
+		if start == want.Size && verify(tmp, want) == nil {
+			return os.Rename(tmp, dest)
+		}
+		if err := os.Remove(tmp); err != nil {
+			return err
+		}
+		start = 0
+	}
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -290,6 +303,11 @@ func fetchOnce(url, dest, token string, want Want, progress func(float64)) error
 	case http.StatusOK: // server ignored Range — download from scratch
 		f, err = os.Create(tmp)
 		written, tot = 0, resp.ContentLength
+	case http.StatusRequestedRangeNotSatisfiable:
+		// The .part is not a prefix the server can continue (the source gave
+		// no size to check it against above): drop it so the retry starts over.
+		os.Remove(tmp)
+		return fmt.Errorf("download %s: HTTP %d for a partial file; starting over", redactURL(url), resp.StatusCode)
 	default:
 		return fmt.Errorf("download %s: HTTP %d", redactURL(url), resp.StatusCode)
 	}
