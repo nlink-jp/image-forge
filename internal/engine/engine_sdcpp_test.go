@@ -3,9 +3,12 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Every name image-forge offers must be one sd.cpp accepts (its enum helpers
@@ -84,5 +87,50 @@ func TestQuantizeSdcpp(t *testing.T) {
 	}
 	if _, err := Open(OpenParams{ModelPath: out}); err != nil {
 		t.Errorf("the quantized model does not open: %v", err)
+	}
+}
+
+// sd.cpp ignores a cancel made while it is not executing. A render whose
+// context is done before it starts, or that is cancelled while the model is
+// still loading, must still stop instead of running every step.
+func TestCancelStopsTheRenderSdcpp(t *testing.T) {
+	dir := os.Getenv("IMAGE_FORGE_TEST_MODELS_DIR")
+	if dir == "" {
+		t.Skip("set IMAGE_FORGE_TEST_MODELS_DIR to the models folder holding sd15-emaonly.gguf")
+	}
+	sess, err := Open(OpenParams{ModelPath: filepath.Join(dir, "sd15-emaonly.gguf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	req := Request{Prompt: "a red apple", Width: 512, Height: 512, Steps: 40, CFG: 7, Seed: 1, Batch: 1,
+		Output: filepath.Join(t.TempDir(), "o.png")}
+
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if err := sess.Render(done, req, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already cancelled: got %v, want context.Canceled", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("already cancelled: took %v", d)
+	}
+
+	// Cancelled 50 ms in: before the first step, during the model load.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start = time.Now()
+	if err := sess.Render(ctx, req, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled while loading: got %v, want context.Canceled", err)
+	}
+	early := time.Since(start)
+
+	// The same render to the end, for scale.
+	start = time.Now()
+	if err := sess.Render(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if full := time.Since(start); early > full/2 {
+		t.Errorf("the cancelled render took %v, the full one %v: the cancel was not acted on", early, full)
 	}
 }

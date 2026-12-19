@@ -93,6 +93,7 @@ static void ifg_dgl_tensor(sd_dgl_input_t* in, const char* name, const sd_tensor
 import "C"
 
 import (
+	"time"
 	"context"
 	"errors"
 	"fmt"
@@ -566,7 +567,13 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 	if err != nil {
 		return err
 	}
-	C.sd_cancel_generation(s.ctx, C.SD_CANCEL_RESET) // a prior render may have left a request
+	// sd.cpp clears its cancel flag at the end of every run, so a previous
+	// render's cancel does not carry over; one that came before this one
+	// starts is caught here.
+	if err := ctx.Err(); err != nil {
+		release()
+		return err
+	}
 	var res *C.sd_result_t
 	st := C.sd_generate_image(s.ctx, o.p, &res)
 	genErr := statusErr(st, "generation failed")
@@ -579,6 +586,10 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 		if o.err != nil {
 			release()
 			return o.err
+		}
+		if err := ctx.Err(); err != nil {
+			release()
+			return err
 		}
 		st = C.sd_generate_image(s.ctx, o.p, &res)
 		genErr = statusErr(st, "generation failed")
@@ -619,6 +630,10 @@ func (s *sdSession) Render(ctx context.Context, req Request, events chan<- Event
 // cancellation to cancel. The returned func undoes both; call it once the
 // render returns (before reading its result, so the watcher cannot cancel a
 // later render).
+// cancelRepeat is how often a cancelled render repeats its cancel request
+// until sd.cpp, which ignores one made while it is not executing, acts on it.
+const cancelRepeat = 50 * time.Millisecond
+
 func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *generationProgress, cancel func()) (func(), error) {
 	h := cgo.NewHandle(&genSink{events: events, plan: plan})
 	if err := statusErr(C.ifg_ctx_progress(s.ctx, unsafe.Pointer(h)), "progress callback"); err != nil {
@@ -629,8 +644,21 @@ func (s *sdSession) watch(ctx context.Context, events chan<- Event, plan *genera
 	go func() {
 		select {
 		case <-ctx.Done():
-			cancel()
 		case <-done:
+			return
+		}
+		// sd.cpp drops a cancel that arrives while nothing is executing (before
+		// the run has started, or between two calls), so repeat it until the
+		// caller is finished.
+		t := time.NewTicker(cancelRepeat)
+		defer t.Stop()
+		for {
+			cancel()
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
 		}
 	}()
 	return func() {
