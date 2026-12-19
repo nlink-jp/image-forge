@@ -59,6 +59,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   Civitai flags allow commercial image use, but the description forbids it for
   unedited images; the catalog now reports the stricter reading, and that the
   CircleStone licence still governs the weights.
+- **The README no longer lists Illustrious v2 as a v-prediction model.** It is
+  epsilon-prediction, and renders as such.
 - **Two catalog sources point at their repositories' current names.**
   Comfy-Org renamed `z_image_turbo` to `Z-Image-Turbo` and
   `stable-diffusion-3.5-fp8` to `stable-diffusion-3.5`. Hugging Face still

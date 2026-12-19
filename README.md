@@ -373,9 +373,9 @@ yourself, that is the one to open.
 Downloads come from Hugging Face / Civitai / direct URLs. Provide tokens via
 `HF_TOKEN` / `CIVITAI_TOKEN` (environment) — **never commit them**.
 
-> **v-prediction models** (NoobAI, Illustrious v2) work: the model's profile sets the
+> **v-prediction models** (NoobAI v-pred) work: the model's profile sets the
 > v-prediction parameterization automatically (override with `--prediction v|eps|auto`).
-> Epsilon-prediction models (Animagine XL 4.0, Illustrious v1, Pony) also work.
+> Epsilon-prediction models (Animagine XL 4.0, Illustrious v1 / v2, Pony) also work.
 
 ### Qwen-Image-2.1
 

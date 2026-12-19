@@ -339,9 +339,9 @@ listing から読んだか**である。多くのエントリはバイト自体�
 ダウンロード元は Hugging Face / Civitai / 直 URL。トークンは `HF_TOKEN` /
 `CIVITAI_TOKEN`（環境変数）で渡す — **絶対にコミットしない**。
 
-> **v-prediction 系モデル**（NoobAI、Illustrious v2）も動作する。モデルのプロファイルが
+> **v-prediction 系モデル**（NoobAI v-pred）も動作する。モデルのプロファイルが
 > v-prediction を自動設定する（`--prediction v|eps|auto` で上書き可）。eps 系
-> （Animagine XL 4.0、Illustrious v1、Pony）も同様に動作する。
+> （Animagine XL 4.0、Illustrious v1 / v2、Pony）も同様に動作する。
 
 ### Qwen-Image-2.1
 
