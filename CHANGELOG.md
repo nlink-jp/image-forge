@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-19
+
 ### Added
 
 - **A model's profile can set its scheduler and its own sigma schedule.** A
