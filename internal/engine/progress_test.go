@@ -142,3 +142,15 @@ func TestMaster1258EventsForABatch(t *testing.T) {
 		{stage: "vae_decode", pass: -1, wantMsg: "decoding the image", wantFrac: 0.95},
 	})
 }
+
+// An img2img batch encodes each image's init without hires.fix: that is
+// still the input image, not an upscaled one.
+func TestImg2ImgBatchEncodeIsTheInput(t *testing.T) {
+	runEvents(t, newGenerationProgress(2, false), []genEvent{
+		{"vae_encode", "", -1, 0, 0, "encoding the input image", 0},
+		{"sampling", "", 1, 3, 3, "image 1/2: step 3/3", 0.5 * sampledShare},
+		{"vae_decode", "", -1, 0, 0, "decoding the image", 0.5 * sampledShare},
+		{"vae_encode", "", -1, 0, 0, "encoding the input image", 0.5 * sampledShare},
+		{"sampling", "", 2, 3, 3, "image 2/2: step 3/3", sampledShare},
+	})
+}

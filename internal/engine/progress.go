@@ -70,10 +70,11 @@ func (g *generationProgress) event(stage, detail string, pass int, completed, to
 			msg = "encoding the input image"
 		}
 	case "vae_encode":
-		// Before any pass it is the init image; after one, hires.fix
-		// encoding the image it upscaled.
+		// With hires.fix, the encode after an image's base pass (an odd
+		// pass) is of the image it upscaled; otherwise it is an init image,
+		// which a batch encodes again for each image.
 		msg = "encoding the input image"
-		if pass > 0 {
+		if g.hires && pass%2 == 1 {
 			msg = "encoding the upscaled image"
 		}
 	case "vae_decode":
