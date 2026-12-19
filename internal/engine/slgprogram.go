@@ -118,8 +118,18 @@ func (p slgProgram) source() (string, error) {
 		method = "euler" // SD3's default sample method
 	}
 	scheduler := p.Scheduler
-	if scheduler == "" {
-		scheduler = "discrete" // SD3's default scheduler
+	switch {
+	case scheduler == "normal":
+		scheduler = "discrete" // the setter's alias; the program takes the name
+	case scheduler != "":
+	// sd.cpp's default follows the method (generation_program.cpp); SD3's own
+	// is discrete. EDM v-prediction, which picks exponential, is not offered.
+	case method == "lcm" || method == "tcd":
+		scheduler = "lcm"
+	case method == "ddim_trailing":
+		scheduler = "simple"
+	default:
+		scheduler = "discrete"
 	}
 	clipSkip := p.ClipSkip
 	if clipSkip <= 0 {
@@ -169,7 +179,9 @@ func (p slgProgram) source() (string, error) {
 	fmt.Fprintf(&b, "    model = %s\n    text = %s\n", model, textEnc)
 	b.WriteString("    base = tensor::zeros(latent_shape(vae, width = width, height = height))\n")
 	fmt.Fprintf(&b, "    positive = encode_prompt(text, prompt, width = width, height = height, clip_skip = %d)\n", clipSkip)
-	if cfg != 1 {
+	// sd.cpp encodes the negative prompt when CFG is not 1, and always for the
+	// CFG++ samplers, which use the unconditional prediction themselves.
+	if cfg != 1 || method == "euler_cfg_pp" || method == "euler_a_cfg_pp" {
 		fmt.Fprintf(&b, "    negative = encode_prompt(text, negative_prompt, width = width, height = height, clip_skip = %d)\n", clipSkip)
 	} else {
 		// At CFG 1 sd.cpp does not encode the negative prompt (it cannot

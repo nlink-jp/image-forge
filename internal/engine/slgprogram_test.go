@@ -155,3 +155,35 @@ func TestNames(t *testing.T) {
 		t.Error("Samplers must return a copy")
 	}
 }
+
+// sd.cpp's default scheduler follows the method, and the CFG++ samplers
+// encode the negative prompt even at CFG 1 (generation_program.cpp).
+func TestSLGProgramFollowsMethodDefaults(t *testing.T) {
+	for _, c := range []struct {
+		sampler, scheduler, want string
+	}{
+		{"", "", `scheduler = "discrete"`},
+		{"lcm", "", `scheduler = "lcm"`},
+		{"tcd", "", `scheduler = "lcm"`},
+		{"ddim_trailing", "", `scheduler = "simple"`},
+		{"lcm", "karras", `scheduler = "karras"`},
+		{"euler", "normal", `scheduler = "discrete"`},
+	} {
+		src, err := slgProgram{Open: sd35Open(), Sampler: c.sampler, Scheduler: c.scheduler, SLGScale: 2}.source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(src, c.want) {
+			t.Errorf("sampler %q scheduler %q: want %s in\n%s", c.sampler, c.scheduler, c.want, src)
+		}
+	}
+	for _, m := range []string{"euler_cfg_pp", "euler_a_cfg_pp"} {
+		src, err := slgProgram{Open: sd35Open(), Sampler: m, CFG: 1, SLGScale: 2}.source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(src, "negative = positive") || !strings.Contains(src, "negative = encode_prompt(") {
+			t.Errorf("%s at CFG 1 must encode the negative prompt:\n%s", m, src)
+		}
+	}
+}

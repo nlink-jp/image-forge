@@ -47,6 +47,8 @@ func TestSLGProgramMatchesSdcpp(t *testing.T) {
 		{"clip skip and flow shift", nil, func() Request { r := full; r.ClipSkip, r.FlowShift = 2, 2.5; return r }()},
 		{"cfg 1 (no negative pass)", nil, func() Request { r := full; r.CFG = 1; return r }()},
 		{"VAE tiling", nil, func() Request { r := full; r.VAETiling = true; return r }()},
+		{"lcm sampler, its default scheduler", nil, func() Request { r := full; r.Sampler = "lcm"; r.Scheduler = ""; r.CFG = 1.5; return r }()},
+		{"CFG++ at cfg 1", nil, func() Request { r := full; r.Sampler = "euler_cfg_pp"; r.CFG = 1; return r }()},
 		{"ancestral sampler", nil, func() Request { r := full; r.Sampler, r.Scheduler = "euler_a", "karras"; return r }()},
 		{"flash attention and wtype", func(o OpenParams) OpenParams { o.FlashAttn, o.WType = true, "q8_0"; return o }, full},
 	} {
