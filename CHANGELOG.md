@@ -73,6 +73,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **ggml's Metal start-up messages no longer flood stderr.** The new runtime
   logs about fifty debug lines when the GPU starts; they now pass through the
   same warnings-and-errors filter as sd.cpp's own log.
+- **The Civitai Anima models record CircleStone's attribution notice.**
+  `anima-yume` and `nova-anime-am` are derivatives of CircleStone's Anima, so
+  its licence, with its attribution notice, governs their weights; they now
+  carry the notice like the other Anima entries.
 - **`nova-anime-am`'s licence now records the listing's own rules.** The
   Civitai flags allow commercial image use, but the description forbids it for
   unedited images; the catalog now reports the stricter reading, and that the

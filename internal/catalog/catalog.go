@@ -355,9 +355,10 @@ func Default() []Entry {
 			// derivative of CircleStone's Anima, so CircleStone's non-commercial
 			// licence governs the weights whatever the listing allows.
 			Name: "akium-lumen-anima", Arch: profile.ArchAnima, Prediction: profile.PredEps,
-			Rating: profile.RatingExplicit, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed; the description adds: do not resell the model or sell direct merges of it. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			Rating: profile.RatingExplicit, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed; the description adds: do not resell the model or sell direct merges of it. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License, whose attribution notice must travel with any copy or derivative",
 			LicenseSource: "civitai:3477318 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
-			LicenseFlags:  []string{LicenseNonCommercial},
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as Akium Lumen (Akium, Civitai).",
 			MinRAMGB:      8, RecRAMGB: 16,
 			// The listing's settings for the Anima version: ER-SDE, Beta, 33
 			// steps, CFG 4.5.
@@ -686,9 +687,10 @@ func Default() []Entry {
 		},
 		{
 			Name: "anima-yume", Arch: profile.ArchAnima, Prediction: profile.PredEps,
-			Rating: profile.RatingQuestionable, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed",
+			Rating: profile.RatingQuestionable, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License, whose attribution notice must travel with any copy or derivative",
 			LicenseSource: "civitai:3065644 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
-			LicenseFlags:  []string{LicenseNonCommercial},
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as AnimaYume (duongve13112002, Civitai).",
 			MinRAMGB:      8, RecRAMGB: 16,
 			// Unlike anima-turbo, the AnimaYume "base final" checkpoint is NOT
 			// guidance-distilled: at the arch default (CFG 1, 10 steps) it renders
@@ -705,8 +707,9 @@ func Default() []Entry {
 		},
 		{
 			Name: "nova-anime-am", Arch: profile.ArchAnima, Prediction: profile.PredEps,
-			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use and derivatives allowed, credit optional — but the description's rules forbid commercial use of generated images that are not edited (or only turned black and white); the stricter reading is reported. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
-			LicenseFlags:  []string{LicenseNonCommercial, LicenseReview},
+			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use and derivatives allowed, credit optional — but the description's rules forbid commercial use of generated images that are not edited (or only turned black and white); the stricter reading is reported. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License, whose attribution notice must travel with any copy or derivative",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution, LicenseReview},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as Nova Anime AM (Crody, Civitai).",
 			LicenseSource: "civitai:3086321 listing + description; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
 			MinRAMGB:      8, RecRAMGB: 16,
 			// Not distilled — same as anima-yume, needs real CFG / steps (verified E2E).
@@ -767,9 +770,10 @@ func Default() []Entry {
 		},
 		{
 			Name: "anima-yume-v1.5", Arch: profile.ArchAnima, Prediction: profile.PredEps,
-			Rating: profile.RatingQuestionable, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			Rating: profile.RatingQuestionable, License: "Civitai listing: images non-commercial (rent-only), derivatives allowed. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License, whose attribution notice must travel with any copy or derivative",
 			LicenseSource: "civitai:3300637 listing; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
-			LicenseFlags:  []string{LicenseNonCommercial},
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as AnimaYume (duongve13112002, Civitai).",
 			MinRAMGB:      8, RecRAMGB: 16,
 			Steps: 24, CFG: 5,
 			Source: Source{
@@ -781,9 +785,10 @@ func Default() []Entry {
 		},
 		{
 			Name: "nova-anime-am-v8", Arch: profile.ArchAnima, Prediction: profile.PredEps,
-			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use and derivatives allowed, credit optional — but the description's rules forbid commercial use of generated images that are not edited (or only turned black and white); the stricter reading is reported. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License",
+			Rating: profile.RatingExplicit, License: "Civitai listing: commercial image use and derivatives allowed, credit optional — but the description's rules forbid commercial use of generated images that are not edited (or only turned black and white); the stricter reading is reported. As a derivative of CircleStone's Anima, the weights stay under the CircleStone Labs Non-Commercial License, whose attribution notice must travel with any copy or derivative",
 			LicenseSource: "civitai:3496582 listing + description; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
-			LicenseFlags:  []string{LicenseNonCommercial, LicenseReview},
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution, LicenseReview},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as Nova Anime AM (Crody, Civitai).",
 			MinRAMGB:      8, RecRAMGB: 16,
 			// The listing: Euler a, 20-30 steps, CFG 4-6.
 			Steps: 24, CFG: 5, Sampler: "euler_a",
