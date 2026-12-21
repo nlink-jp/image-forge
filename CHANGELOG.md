@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-21
+
 ### Added
 
 - **New catalog model: `anima-gem-v3`** — Anima-Gem-2.9B v3, the release its
