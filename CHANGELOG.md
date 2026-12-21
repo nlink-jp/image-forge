@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **New catalog model: `anima-gem-v3`** — Anima-Gem-2.9B v3, the release its
+  author now recommends for generation (CFG 4.5, 30 steps, `sgm_uniform`).
+  `anima-gem` (v1.1) and `anima-gem-v2` stay under their names. It carries the
+  `review` licence flag: it merges third-party weights whose own listing the
+  model card does not identify.
+
 ## [0.35.0] - 2026-12-19
 
 ### Added

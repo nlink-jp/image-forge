@@ -96,6 +96,8 @@ func TestBaseModelLicenseFlags(t *testing.T) {
 		"anima-turbo": {catalog.LicenseNonCommercial, catalog.LicenseAttribution},
 		// A Derivative of CircleStone's Anima under the same licence.
 		"anima-gem": {catalog.LicenseNonCommercial, catalog.LicenseAttribution},
+		// Merges third-party weights whose listing the card does not identify.
+		"anima-gem-v3": {catalog.LicenseNonCommercial, catalog.LicenseAttribution, catalog.LicenseReview},
 		// Permissive base models carry no flags.
 		"z-image-turbo":    nil, // Apache-2.0 (Tongyi-MAI/Z-Image)
 		"flux1-schnell":    nil,

@@ -442,10 +442,12 @@ image-forge gen -m anima-gem -W 1152 -H 896 --scheduler sgm_uniform -o ride.png 
   be used commercially. The card adds the NVIDIA Open Model License of the
   Cosmos base model. `models list` shows the terms and the attribution notice.
 - **Pinned by name.** `anima-gem` is v1.1, the author's checkpoint with no
-  third-party weights in it; `anima-gem-v2` is the author's recommended v2,
-  tuned on top of a third-party Anima fine-tune (SilvermoonMix, under the same
-  CircleStone licence). Each downloads its file by name, so an installed model
-  does not change under you.
+  third-party weights in it; `anima-gem-v2` is tuned on top of a third-party
+  Anima fine-tune (SilvermoonMix, under the same CircleStone licence);
+  `anima-gem-v3`, the one the author now recommends for generation, builds on v2
+  and merges further third-party weights (by `_Luner_`) whose own terms the
+  card does not state, so it carries the `review` flag. Each downloads its file
+  by name, so an installed model does not change under you.
 - **Cost.** On an M2 Max a 1152x896, 28-step render takes about 5.5 minutes
   (about 1.35x the 2B `anima-yume` at the same settings) with a peak footprint
   of about 8 GB.

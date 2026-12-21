@@ -431,6 +431,36 @@ func TestAnimaGemEntry(t *testing.T) {
 	}
 }
 
+// The Anima-Gem versions sit side by side: each name keeps its own pinned file,
+// so adding v3 must not move v1.1 or v2, and all share one encoder and VAE.
+func TestAnimaGemVersionsArePinnedSideBySide(t *testing.T) {
+	base, ok := Find("anima-gem")
+	if !ok {
+		t.Fatal("anima-gem not in catalog")
+	}
+	for name, file := range map[string]string{
+		"anima-gem":    "Anima-Gem-2.9B-v1.1.safetensors",
+		"anima-gem-v2": "Anima-Gem-2.9B-v2.safetensors",
+		"anima-gem-v3": "Anima-Gem-2.9B-v3.safetensors",
+	} {
+		e, ok := Find(name)
+		if !ok {
+			t.Errorf("%s not in catalog", name)
+			continue
+		}
+		if want := "zamay/Anima-Gem-2.9B/" + file; e.Source.DiffusionModel != want {
+			t.Errorf("%s: DiffusionModel = %q, want %q", name, e.Source.DiffusionModel, want)
+		}
+		if e.Source.LLM != base.Source.LLM || e.Source.VAE != base.Source.VAE {
+			t.Errorf("%s: encoder/VAE differ from anima-gem's", name)
+		}
+	}
+	v3, _ := Find("anima-gem-v3")
+	if p := v3.Profile(); p.CFG != 4.5 || p.Steps != 30 || p.Scheduler != "sgm_uniform" {
+		t.Errorf("v3 profile = cfg %v / %d steps / %q, want 4.5 / 30 / sgm_uniform (the card's settings)", p.CFG, p.Steps, p.Scheduler)
+	}
+}
+
 // qwen-image-2.1 is assembled from three repos. The pieces that matter: it is a
 // multi-component entry with an LLM encoder; its VAE is its own (the Qwen-Image
 // 1.x VAE the Anima entries share cannot decode its latents); and the terms are

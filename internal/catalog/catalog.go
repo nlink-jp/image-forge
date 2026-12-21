@@ -817,7 +817,29 @@ func Default() []Entry {
 				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
 				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
 			},
-			Notes: "Anima-Gem-2.9B v2 (zamay): the author's recommended release, RL-tuned on a third-party Anima fine-tune (SilvermoonMix V2.3); anima-gem (v1.1) stays as the first-party-only checkpoint. Not distilled: CFG 4.5 / 28 steps / euler + sgm_uniform. The card's negative prompt: \"worst quality, low quality, score_1\".",
+			Notes: "Anima-Gem-2.9B v2 (zamay): the previous release (anima-gem-v3 is the one the author now recommends), RL-tuned on a third-party Anima fine-tune (SilvermoonMix V2.3); anima-gem (v1.1) stays as the first-party-only checkpoint. Not distilled: CFG 4.5 / 28 steps / euler + sgm_uniform. The card's negative prompt: \"worst quality, low quality, score_1\".",
+		},
+		{
+			// v3 is v2 plus a 0.25-weighted delta on the 12 inserted blocks from
+			// _Luner_'s 2.9B bake, then another round of RL. The card credits the
+			// author but does not say which of _Luner_'s Civitai models the bake
+			// is, and those listings carry terms of their own — hence the review
+			// flag. Same 928 tensors, shapes and dtypes as v2.
+			Name: "anima-gem-v3", Arch: profile.ArchAnima, Prediction: profile.PredEps,
+			Rating: profile.RatingSafe, License: "CircleStone Labs Non-Commercial License v1.2 (a Derivative of CircleStone's Anima, through anima-gem-v2 and SilvermoonMix-Anima-Evolved V2.3): the weights are for non-commercial, non-production use; generated outputs may be used commercially (§2.e); the attribution notice must travel with any copy or derivative. Also subject to the NVIDIA Open Model License as a derivative of Cosmos-Predict2. Review: it merges weights by _Luner_ whose source listing the card does not identify, so any further terms on them are unknown",
+			LicenseSource: "zamay/Anima-Gem-2.9B card + LICENSE.md; silvermoong/SilvermoonMix-Anima-Evolved card; the shared encoder/VAE are Apache-2.0 (Qwen/Qwen3-0.6B-Base, Qwen/Qwen-Image), re-hosted in circlestone-labs/Anima",
+			LicenseFlags:  []string{LicenseNonCommercial, LicenseAttribution, LicenseReview},
+			Attribution:   "The CircleStone Model is licensed by CircleStone Labs LLC under the CircleStone Non-Commercial License. Copyright CircleStone Labs LLC. Modified as SilvermoonMix-Anima-Evolved (silvermoong), a 2.9B block bake (_Luner_, Civitai) and Anima-Gem-2.9B (zamay).",
+			MinRAMGB:      16, RecRAMGB: 32,
+			// The card: CFG 3.5-5 / 28-50 steps, euler + sgm_uniform; v3's own
+			// benchmarks run at CFG 4.5 / 30 steps.
+			Steps: 30, CFG: 4.5, Scheduler: "sgm_uniform",
+			Source: Source{
+				DiffusionModel: "zamay/Anima-Gem-2.9B/Anima-Gem-2.9B-v3.safetensors",
+				LLM:            "circlestone-labs/Anima/split_files/text_encoders/qwen_3_06b_base.safetensors",
+				VAE:            "circlestone-labs/Anima/split_files/vae/qwen_image_vae.safetensors",
+			},
+			Notes: "Anima-Gem-2.9B v3 (zamay, 2026-12): the author's recommended release for generation; builds on v2 with merged third-party block weights (_Luner_) and further RL, for better character recognition and cleaner anatomy by the author's benchmarks. anima-gem-v2 stays for its exact seeds, anima-gem (v1.1) as the first-party-only checkpoint. Not distilled: CFG 4.5 / 30 steps / euler + sgm_uniform. Use a negative prompt (e.g. \"worst quality, low quality, watermark, signature, text, 3d, 2.5d, bad anatomy, bad hands\").",
 		},
 		{
 			Name: "realesrgan-x4plus", Kind: KindUpscaler,

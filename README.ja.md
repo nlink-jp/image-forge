@@ -403,8 +403,10 @@ image-forge gen -m anima-gem -W 1152 -H 896 --scheduler sgm_uniform -o ride.png 
   基盤モデル Cosmos の NVIDIA Open Model License にも服すると書いている。
   条項と帰属表示は `models list` に出る。
 - **版を名前で固定してある。** `anima-gem` は v1.1 で、第三者の重みを含まない
-  作者の版。`anima-gem-v2` は作者が勧める v2 で、第三者による Anima の調整版
-  （SilvermoonMix。同じ CircleStone のライセンス）の上に学習してある。どちらも
+  作者の版。`anima-gem-v2` は第三者による Anima の調整版（SilvermoonMix。同じ
+  CircleStone のライセンス）の上に学習してある。`anima-gem-v3` は作者がいま生成用に
+  勧める版で、v2 を土台に別の第三者（`_Luner_`）の重みも混ぜている。その重み自体の
+  条件はカードに書かれていないので、`review` フラグを付けてある。どれも
   ファイルを名前で取るので、入れたモデルが知らないうちに変わることはない。
 - **負荷。** M2 Max で 1152x896・28 ステップの 1 枚に約 5 分半（同じ設定の 2B の
   `anima-yume` の約 1.35 倍）、メモリの最大使用量は約 8 GB。
