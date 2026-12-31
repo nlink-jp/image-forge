@@ -64,7 +64,7 @@ func TestCheckJob_NotFoundSaysResubmitGenerate(t *testing.T) {
 // only ever driven by a single goroutine (ADR-0013).
 func TestNewJobsRunsOneAtATimeInOrder(t *testing.T) {
 	jobs := NewJobs()
-	t.Cleanup(jobs.Stop)
+	t.Cleanup(func() { jobs.Stop(); jobs.Wait(5 * time.Second) })
 	var mu sync.Mutex
 	running, most := 0, 0
 	var order []int

@@ -15,7 +15,7 @@ import (
 func TestAgainstTheProbeClients(t *testing.T) {
 	tooltest.ProbeMatrix(t, func(t testing.TB) *mcptool.Server {
 		jobs := NewJobs()
-		t.Cleanup(jobs.Stop)
+		t.Cleanup(func() { jobs.Stop(); jobs.Wait(5 * time.Second) })
 		return buildServer(t, &Deps{WorkDir: testResolver(t.TempDir()), Jobs: jobs, Render: &fakeRenderer{}, Upscale: &fakeUpscaler{}})
 	})
 }

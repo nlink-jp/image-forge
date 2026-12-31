@@ -170,7 +170,7 @@ func serveTools(t *testing.T, d *Deps) (*mcptool.Server, *client.Client) {
 	if d.Jobs == nil {
 		d.Jobs = NewJobs()
 	}
-	t.Cleanup(d.Jobs.Stop)
+	t.Cleanup(func() { d.Jobs.Stop(); d.Jobs.Wait(5 * time.Second) })
 	ms := buildServer(t, d)
 	return ms, tooltest.Open(t, func(testing.TB) *mcptool.Server { return ms })
 }
