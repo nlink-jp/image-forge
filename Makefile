@@ -14,6 +14,12 @@ SD_DIR   := third_party/stable-diffusion.cpp
 SD_BUILD := $(SD_DIR)/build
 SD_LIB   := $(SD_BUILD)/libstable-diffusion.a
 
+# __FILE__ in the C++ sources is this machine's absolute path; -trimpath reaches
+# Go code only, so the compiler is told to write ~ for the home directory.
+# Objective-C has cmake flags of its own; the Metal backends are written in it.
+PREFIX_MAP  := -ffile-prefix-map=$(HOME)=~
+PREFIX_ARGS := $(foreach l,C CXX OBJC OBJCXX,-DCMAKE_$(l)_FLAGS="$(PREFIX_MAP)")
+
 # Parallel compile jobs for the sd.cpp build. Bounded on purpose: an unbounded
 # `-j` starts one compiler per translation unit at once and takes every core
 # (and a lot of memory) for many minutes. Override with `make deps SD_JOBS=8`.
@@ -33,21 +39,27 @@ NOTARY_PROFILE    ?= nlink-jp-notary
 ## build: scaffold binary (no diffusion runtime)
 build:
 	@mkdir -p $(DIST)
-	CGO_ENABLED=1 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
+	CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
 
 ## build-engine: full binary with the statically-linked sd.cpp runtime
 build-engine: deps verify-vendor
 	@mkdir -p $(DIST)
-	CGO_ENABLED=1 go build -tags cgo_sdcpp -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
+	@# go build does not look at the static libraries: with only those changed it
+	@# keeps the binary that is already there, linked against the old ones.
+	@rm -f $(DIST)/$(BINARY)
+	CGO_ENABLED=1 go build -trimpath -tags cgo_sdcpp -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
 
 ## deps: build stable-diffusion.cpp into static libraries (Metal backend).
 ## Always runs: the local patches (third_party/patches/series, ADR-0011) are
 ## applied first, and cmake decides what is stale — so a moved submodule pin, a
 ## changed patch or a library built before a patch can never be linked as is.
-## An up-to-date tree costs a few seconds.
+## An up-to-date tree costs a few seconds. A tree configured without the prefix
+## map is configured again: cmake keeps the flags it was configured with, and
+## that tree would go on putting this machine's paths into the release.
 deps:
 	@scripts/vendor-patches.sh apply
-	@test -f $(SD_BUILD)/CMakeCache.txt || cmake -S $(SD_DIR) -B $(SD_BUILD) -DCMAKE_BUILD_TYPE=Release \
+	@grep -qs "^CMAKE_OBJCXX_FLAGS:.*$(PREFIX_MAP)" $(SD_BUILD)/CMakeCache.txt || cmake -S $(SD_DIR) -B $(SD_BUILD) -DCMAKE_BUILD_TYPE=Release \
+		$(PREFIX_ARGS) \
 		-DSD_METAL=ON -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_EXAMPLES=OFF -DSD_WEBP=OFF -DSD_WEBM=OFF
 	@cmake --build $(SD_BUILD) --config Release -j $(SD_JOBS)
 
@@ -108,6 +120,7 @@ verify-release:
 		fi; \
 		rm -rf "$$tmp"; \
 		exit $$rc
+	@scripts/verify-build-paths.py "$(DIST)" "$(VERSION)"
 	@echo "verify-release: OK ($(VERSION), notarized, unpacks, runs, reports its version)"
 
 test:
